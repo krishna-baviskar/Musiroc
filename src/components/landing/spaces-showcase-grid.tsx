@@ -186,14 +186,25 @@ function ShowcaseCard({
           )}
         </div>
 
-        {/* Minimal caption pill on bottom edge inside media */}
+        {/* Always-visible readable caption inside media (clear on both mobile & desktop) */}
         <div
           className={cn(
-            "absolute bottom-4 left-4 right-4 text-xs sm:text-[13px] max-w-md opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300",
-            item.theme === "dark" ? "text-white/90 drop-shadow" : "text-[#141724]"
+            "absolute inset-x-0 bottom-0 px-3.5 sm:px-5 pb-3 sm:pb-4 pt-8 sm:pt-10 pointer-events-none",
+            item.theme === "dark"
+              ? "bg-gradient-to-t from-black/82 via-black/45 to-transparent"
+              : "bg-gradient-to-t from-[#E8ECF4]/95 via-[#E8ECF4]/72 to-transparent"
           )}
         >
-          {item.subtitle}
+          <p
+            className={cn(
+              "text-[13px] sm:text-[15px] font-medium leading-snug max-w-lg",
+              item.theme === "dark"
+                ? "text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]"
+                : "text-[#0D0F16]"
+            )}
+          >
+            {item.subtitle}
+          </p>
         </div>
       </div>
 
