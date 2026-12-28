@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { PwaRegister } from "@/components/pwa/pwa-register";
-import { GlobalPlayerProvider } from "@/components/player/global-player-provider";
+import { AgreementGate } from "@/components/legal/agreement-gate";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -36,22 +35,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link rel="preconnect" href="https://www.youtube.com" />
-        <link rel="preconnect" href="https://i.ytimg.com" />
-        <link rel="dns-prefetch" href="https://www.youtube.com" />
-        <link rel="dns-prefetch" href="https://i.ytimg.com" />
-        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&family=Syne:wght@600;700;800&display=swap"
-        />
-      </head>
       <body className="bg-[#06040D] text-[#F7F6FF] font-sans antialiased selection:bg-[#C8FF00] selection:text-[#06040D]">
-        <PwaRegister />
-        <GlobalPlayerProvider>{children}</GlobalPlayerProvider>
+        <AgreementGate>{children}</AgreementGate>
       </body>
     </html>
   );

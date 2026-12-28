@@ -1,5 +1,6 @@
 "use client";
 
+import { LEGAL_LINKS, CONTACT, YOUTUBE_TERMS, GOOGLE_PRIVACY } from "@/lib/legal";
 import { SongMenu } from "@/components/player/song-menu";
 import * as React from "react";
 import Link from "next/link";
@@ -1091,6 +1092,15 @@ export function MusirocLanding({
             </button>
           </div>
         </div>
+        <div className="mx-auto mt-8 flex max-w-[1440px] flex-wrap items-center justify-between gap-4 border-t border-white/15 pt-5 text-xs text-white/65">
+          <span>&copy; 2026 Krishna Baviskar &middot; MUSIROC</span>
+          <nav aria-label="Legal and contact" className="flex flex-wrap gap-x-5 gap-y-3">
+            {LEGAL_LINKS.map(item => <Link key={item.href} href={item.href} className="font-bold text-white hover:text-[#C8FF00]">{item.label}</Link>)}
+            <a href={YOUTUBE_TERMS} className="hover:text-white">YouTube Terms</a>
+            <a href={GOOGLE_PRIVACY} className="hover:text-white">Google Privacy</a>
+            <a href={`mailto:${CONTACT}`} className="hover:text-white">Contact</a>
+          </nav>
+        </div>
       </footer>
 
       {/* SLIDE-OVER `MENU ••` DRAWER */}
@@ -1181,6 +1191,9 @@ export function MusirocLanding({
                 <PenLine className="h-4 w-4" />
                 Paste Custom Bars
               </button>
+              <nav aria-label="Legal" className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-white/80">
+                {LEGAL_LINKS.map(item => <Link key={item.href} href={item.href} onClick={() => setMenuOpen(false)} className="hover:text-[#C8FF00]">{item.label}</Link>)}
+              </nav>
               <div className="font-mono text-[10px] text-white/45 text-center">
                 Playback keeps running across every page via floating vinyl disc
               </div>
