@@ -462,6 +462,17 @@ npm run start
 
 <br/>
 
+## License, Security & Community
+
+- **License**: Released under the **[MIT License](./LICENSE)** — © 2026 Krishna Baviskar (MUSIROC).
+- **Security Policy**: Report vulnerabilities privately — see **[SECURITY.md](./SECURITY.md)**.
+- **Code of Conduct**: Contributor Covenant v2.1 — see **[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)**.
+- **Accessibility**: Keyboard navigation, reduced-motion, ARIA & mobile guidelines — see **[ACCESSIBILITY.md](./ACCESSIBILITY.md)**.
+- **Contributing**: Setup, checks, compliance rules & PR templates — see **[CONTRIBUTING.md](./CONTRIBUTING.md)**.
+- **GitHub Templates**: Bug report, feature request & PR templates live under [`.github/`](./.github/).
+
+<br/>
+
 <div align="center">
 
 ![MUSIROC — Decode the bars. Understand the art.](./public/readme/equalizer-footer.svg)

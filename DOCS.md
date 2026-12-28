@@ -210,6 +210,8 @@ Copy `.env.example` to `.env.local` for local development, or configure variable
 | `musiroc_youtube_videos_v1` | Cached resolved YouTube video IDs & metadata. |
 | `musiroc_analyzed_songs_v1` | Analyzed track pool powering `/game` and artist stats. |
 | `musiroc_vault_bars_v1` | Saved Vault bars & metadata. |
+| `musiroc_liked_songs_v1` | Liked songs collection displayed in `/vault` (`Liked Songs` tab, max 200). |
+| `musiroc_play_history_v1` | Chronological played music history with `playCount` & `lastPlayedAt` displayed in `/vault` (`Play History` tab, max 100). |
 | `musiroc_daily_game_v1` | Daily Guess the Bar state & streak counter. |
 | `musiroc_slang_dict_v1` | Saved inline slang & pop-culture definitions. |
 

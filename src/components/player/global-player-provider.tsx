@@ -15,7 +15,12 @@ import {
   extractAlbumPalette,
   type AlbumVibePalette,
 } from "@/lib/vibe/color-extractor";
-import { saveSongOffset } from "@/lib/storage/musiroc-store";
+import {
+  isSongLiked,
+  recordPlayedSong,
+  saveSongOffset,
+  toggleLikedSong,
+} from "@/lib/storage/musiroc-store";
 import { cn } from "@/lib/utils";
 import type { PlayableSongResult } from "@/app/api/songs/search/route";
 import type { SyncedBarItem } from "@/app/api/songs/load/route";
@@ -223,6 +228,8 @@ interface GlobalPlayerContextValue {
   toggleAutoplay: () => void;
   isLoadingNext: boolean;
   playNextRelated: (overrideSeed?: { title: string; artist: string; genre?: string | null; videoId?: string | null }) => Promise<void>;
+  isCurrentSongLiked: boolean;
+  toggleLikeCurrentSong: () => void;
   toastMsg: string | null;
   showToast: (msg: string) => void;
 }
@@ -269,13 +276,28 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const [karaokeViewMode, setKaraokeViewMode] = React.useState<KaraokeViewMode>("video-lyrics");
   const [autoplayEnabled, setAutoplayEnabled] = React.useState(true);
   const [isLoadingNext, setIsLoadingNext] = React.useState(false);
+  const [isCurrentSongLiked, setIsCurrentSongLiked] = React.useState(false);
   const [isLayoutTransitioning, setIsLayoutTransitioning] = React.useState(false);
   const [isDraggingFloating, setIsDraggingFloating] = React.useState(false);
 
   const autoplayEnabledRef = React.useRef(true);
   const isLoadingNextRef = React.useRef(false);
   const playedHistoryRef = React.useRef<string[]>([]);
+  const lastRecordedHistoryKeyRef = React.useRef<string | null>(null);
+  const restoredFromSnapshotRef = React.useRef(false);
+  const prefetchedNextRef = React.useRef<{ seedKey: string; session: LoadedSongSession } | null>(null);
+  const prefetchInFlightRef = React.useRef<string | null>(null);
   autoplayEnabledRef.current = autoplayEnabled;
+
+  // Preload YouTube IFrame API script quietly on initial mount so first song plays faster
+  React.useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) return;
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    s.async = true;
+    document.head.appendChild(s);
+  }, []);
 
   const [toastMsg, setToastMsg] = React.useState<string | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -325,9 +347,16 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     }
   }, []);
 
-  // Track played songs in history so autoplay avoids repeats
+  // Track played songs in autoplay dedup ref, Vault Play History, and Liked status
   React.useEffect(() => {
-    if (!session) return;
+    if (!session) {
+      setIsCurrentSongLiked(false);
+      lastRecordedHistoryKeyRef.current = null;
+      return;
+    }
+
+    setIsCurrentSongLiked(isSongLiked(session.song.id));
+
     const keys = [session.youtubeVideoId, session.song.title].filter(
       (x): x is string => Boolean(x && x.trim())
     );
@@ -336,7 +365,48 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       if (!next.includes(k)) next.push(k);
     }
     playedHistoryRef.current = next.slice(-40);
+
+    const recordKey = `${session.song.id}::${session.song.title}`;
+    if (restoredFromSnapshotRef.current) {
+      // Avoid incrementing playCount solely because of a full page reload
+      restoredFromSnapshotRef.current = false;
+      lastRecordedHistoryKeyRef.current = recordKey;
+      return;
+    }
+    if (lastRecordedHistoryKeyRef.current === recordKey) return;
+    lastRecordedHistoryKeyRef.current = recordKey;
+
+    recordPlayedSong({
+      id: session.song.id,
+      title: session.song.title,
+      artist: session.song.artist,
+      album: session.song.album,
+      genre: session.song.genre,
+      artworkUrl: session.song.artworkUrl,
+      youtubeVideoId: session.youtubeVideoId ?? session.song.youtubeVideoId ?? null,
+      durationMs: session.song.durationMs,
+    });
   }, [session]);
+
+  const toggleLikeCurrentSong = React.useCallback(() => {
+    if (!session) return;
+    const result = toggleLikedSong({
+      id: session.song.id,
+      title: session.song.title,
+      artist: session.song.artist,
+      album: session.song.album,
+      genre: session.song.genre,
+      artworkUrl: session.song.artworkUrl,
+      youtubeVideoId: session.youtubeVideoId ?? session.song.youtubeVideoId ?? null,
+      durationMs: session.song.durationMs,
+    });
+    setIsCurrentSongLiked(result.liked);
+    showToast(
+      result.liked
+        ? `Liked · Saved "${session.song.title}" to Vault`
+        : `Removed "${session.song.title}" from Liked Songs`
+    );
+  }, [session, showToast]);
 
   const toggleAutoplay = React.useCallback(() => {
     setAutoplayEnabled((prev) => {
@@ -350,6 +420,102 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       return next;
     });
   }, [showToast]);
+
+  const applyLoadedSession = React.useCallback(
+    (loadedSession: LoadedSongSession) => {
+      const nextYtId = loadedSession.youtubeVideoId ?? loadedSession.song.youtubeVideoId ?? null;
+      savedYtResumeRef.current = null;
+      setYtFailed(false);
+      setYtError(null);
+      setCurrentTime(0);
+      setDuration(
+        loadedSession.youtubeDurationSec ??
+          (loadedSession.song.durationMs ? Math.round(loadedSession.song.durationMs / 1000) : 0)
+      );
+      setActiveYtVideoId(nextYtId);
+      setIsPlaying(Boolean(nextYtId || loadedSession.song.previewUrl));
+      setAutoplayBlocked(false);
+      setSession(loadedSession);
+      showToast(`Up Next · ${loadedSession.song.title} — ${loadedSession.song.artist}`);
+    },
+    [showToast]
+  );
+
+  // Silently prefetch the next best related song & full lyrics in the background for instant <0.5s autoplay!
+  React.useEffect(() => {
+    if (!session || !autoplayEnabled) return;
+    const seedKey = `${session.song.id}::${activeYtVideoId ?? session.youtubeVideoId ?? ""}`;
+    if (
+      prefetchedNextRef.current?.seedKey === seedKey ||
+      prefetchInFlightRef.current === seedKey
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      if (prefetchInFlightRef.current === seedKey) return;
+      prefetchInFlightRef.current = seedKey;
+      try {
+        const nextRes = await fetch("/api/songs/next", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: session.song.title,
+            artist: session.song.artist,
+            genre: session.song.genre,
+            youtubeVideoId: activeYtVideoId ?? session.youtubeVideoId ?? null,
+            excludeKeys: playedHistoryRef.current.slice(-40),
+          }),
+        });
+        const nextData = (await nextRes.json()) as {
+          nextSong?: PlayableSongResult | null;
+        };
+        if (!nextData?.nextSong) return;
+
+        const picked = nextData.nextSong;
+        const loadRes = await fetch("/api/songs/load", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: picked.title,
+            artist: picked.artist,
+            album: picked.album,
+            durationMs: picked.durationMs,
+            youtubeVideoId: picked.youtubeVideoId ?? null,
+          }),
+        });
+        const loadData = (await loadRes.json()) as Partial<LoadedSongSession>;
+        const nextYtId = loadData.youtubeVideoId ?? picked.youtubeVideoId ?? null;
+
+        prefetchedNextRef.current = {
+          seedKey,
+          session: {
+            song: { ...picked, youtubeVideoId: nextYtId },
+            foundLyrics: Boolean(loadData.foundLyrics),
+            synced: Boolean(loadData.synced),
+            lyricsSource: loadData.lyricsSource ?? "Autoplay",
+            youtubeVideoId: nextYtId,
+            youtubeFallbackIds: loadData.youtubeFallbackIds ?? [],
+            youtubeDurationSec: loadData.youtubeDurationSec ?? null,
+            youtubeVideoMetadata: loadData.youtubeVideoMetadata ?? null,
+            youtubeFallbackVideos: loadData.youtubeFallbackVideos ?? [],
+            language: loadData.language ?? null,
+            bars: loadData.bars ?? [],
+            rhymeGroups: loadData.rhymeGroups ?? [],
+            metrics: loadData.metrics ?? null,
+          },
+        };
+      } catch {
+        // Silent background prefetch; onEnded/Skip will retry on demand
+      } finally {
+        if (prefetchInFlightRef.current === seedKey) {
+          prefetchInFlightRef.current = null;
+        }
+      }
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [session, activeYtVideoId, autoplayEnabled]);
 
   const playNextRelated = React.useCallback(
     async (overrideSeed?: {
@@ -366,6 +532,21 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         overrideSeed?.videoId ?? activeYtVideoId ?? session?.youtubeVideoId ?? null;
 
       if (!seedTitle) return;
+
+      // Instant zero-wait swap when the next track is already prefetched!
+      const currentSeedKey = session
+        ? `${session.song.id}::${activeYtVideoId ?? session.youtubeVideoId ?? ""}`
+        : "";
+      if (
+        !overrideSeed &&
+        prefetchedNextRef.current &&
+        prefetchedNextRef.current.seedKey === currentSeedKey
+      ) {
+        const ready = prefetchedNextRef.current.session;
+        prefetchedNextRef.current = null;
+        applyLoadedSession(ready);
+        return;
+      }
 
       isLoadingNextRef.current = true;
       setIsLoadingNext(true);
@@ -408,18 +589,6 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         const loadData = (await loadRes.json()) as Partial<LoadedSongSession>;
         const nextYtId = loadData.youtubeVideoId ?? picked.youtubeVideoId ?? null;
 
-        savedYtResumeRef.current = null;
-        setYtFailed(false);
-        setYtError(null);
-        setCurrentTime(0);
-        setDuration(
-          loadData.youtubeDurationSec ??
-            (picked.durationMs ? Math.round(picked.durationMs / 1000) : 0)
-        );
-        setActiveYtVideoId(nextYtId);
-        setIsPlaying(Boolean(nextYtId || picked.previewUrl));
-        setAutoplayBlocked(false);
-
         const loadedSession: LoadedSongSession = {
           song: { ...picked, youtubeVideoId: nextYtId },
           foundLyrics: Boolean(loadData.foundLyrics),
@@ -435,8 +604,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
           rhymeGroups: loadData.rhymeGroups ?? [],
           metrics: loadData.metrics ?? null,
         };
-        setSession(loadedSession);
-        showToast(`Up Next · ${picked.title} — ${picked.artist}`);
+        applyLoadedSession(loadedSession);
       } catch {
         showToast("Autoplay lookup failed — try again");
       } finally {
@@ -444,7 +612,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         setIsLoadingNext(false);
       }
     },
-    [session, activeYtVideoId, showToast]
+    [session, activeYtVideoId, showToast, applyLoadedSession]
   );
 
   // Restore last active song/view/timestamp across full page reloads (never jumps back to Home until user wants it!)
@@ -478,6 +646,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     if (pathname === "/") {
       setKaraokeOpen(snap.karaokeOpen);
     }
+    restoredFromSnapshotRef.current = true;
     setSession(snap.session);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -585,9 +754,8 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       ? karaokeViewMode
       : "lyrics"
     : "video";
-  const isPureLyricsMode =
-    isOnStudio && karaokeOpen && hasLyricsLoaded && effectiveKaraokeViewMode === "lyrics";
-  const useFullYouTube = Boolean(hasYouTubeVideo && !isPureLyricsMode);
+  const isPureLyricsMode = false;
+  const useFullYouTube = Boolean(hasYouTubeVideo);
 
   const activeVideoMetadata = React.useMemo<YouTubeVideoMetadata | null>(() => {
     if (!session) return null;
@@ -789,28 +957,11 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const changeKaraokeViewMode = React.useCallback(
     (mode: KaraokeViewMode) => {
       if (!session) return;
-      if (mode === "lyrics" && hasYouTubeVideo && !isPureLyricsMode) {
-        const resumeTime = ytControllerRef.current?.getCurrentTime() || currentTime;
-        savedYtResumeRef.current = {
-          videoId: activeYtVideoId || session.youtubeVideoId || "",
-          timeSec: resumeTime,
-          wasPlaying: isPlaying,
-        };
-        try {
-          ytControllerRef.current?.pause();
-        } catch {
-          // Ignore
-        }
-        ytControllerRef.current = null;
-        setIsPlaying(false);
-        setIsBuffering(false);
-      }
-      if (mode !== "lyrics" && audioRef.current) {
-        audioRef.current.pause();
-      }
+      // Keep the single persistent YouTube player alive across ALL 3 modes (Lyrics, Video + Lyrics, Video)
+      // so switching modes is instantaneous with zero reload, zero pause, and identical controls!
       setKaraokeViewMode(mode);
     },
-    [session, hasYouTubeVideo, isPureLyricsMode, currentTime, activeYtVideoId, isPlaying]
+    [session]
   );
 
   const clearSession = React.useCallback(() => {
@@ -958,6 +1109,8 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       toggleAutoplay,
       isLoadingNext,
       playNextRelated,
+      isCurrentSongLiked,
+      toggleLikeCurrentSong,
       toastMsg,
       showToast,
     }),
@@ -993,6 +1146,8 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       toggleAutoplay,
       isLoadingNext,
       playNextRelated,
+      isCurrentSongLiked,
+      toggleLikeCurrentSong,
       toastMsg,
       showToast,
     ]

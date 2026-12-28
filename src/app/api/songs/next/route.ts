@@ -245,7 +245,7 @@ async function fetchYouTubeApiCandidates(
       url.searchParams.set("q", item.q);
       url.searchParams.set("key", apiKey);
 
-      const res = await fetch(url.toString(), { signal: AbortSignal.timeout(5500) });
+      const res = await fetch(url.toString(), { signal: AbortSignal.timeout(3200) });
       if (!res.ok) continue;
       const data = (await res.json()) as YouTubeSearchResp;
       if (data.error) continue;
@@ -268,7 +268,7 @@ async function fetchYouTubeApiCandidates(
     vUrl.searchParams.set("id", videoIds.slice(0, 20).map((v) => v.id).join(","));
     vUrl.searchParams.set("key", apiKey);
 
-    const vRes = await fetch(vUrl.toString(), { signal: AbortSignal.timeout(5500) });
+    const vRes = await fetch(vUrl.toString(), { signal: AbortSignal.timeout(3200) });
     if (!vRes.ok) return [];
     const vData = (await vRes.json()) as YouTubeVideosResp;
     const metaMap = new Map(videoIds.map((v) => [v.id, v]));
@@ -337,7 +337,7 @@ async function enrichWithItunes(
     const q = `${title} ${artist}`.trim();
     const res = await fetch(
       `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=1&country=IN`,
-      { signal: AbortSignal.timeout(4000) }
+      { signal: AbortSignal.timeout(2200) }
     );
     if (!res.ok) return undefined;
     const data = (await res.json()) as ItunesSearchResp;
@@ -374,16 +374,14 @@ export async function POST(req: Request) {
     const queries: { q: string; boost: number }[] = [];
     if (primaryArtist) {
       queries.push({ q: `${primaryArtist} official music video`, boost: 22 });
-      queries.push({ q: `${primaryArtist} hit songs official`, boost: 16 });
     }
     if (cleanedCurTitle) {
       queries.push({
         q: `songs like ${cleanedCurTitle} ${primaryArtist} official`.trim(),
-        boost: 14,
+        boost: 16,
       });
-    }
-    if (genre && genre.toLowerCase() !== "music" && genre.length >= 3) {
-      queries.push({ q: `best ${genre} songs official music video`, boost: 4 });
+    } else if (genre && genre.toLowerCase() !== "music" && genre.length >= 3) {
+      queries.push({ q: `best ${genre} songs official music video`, boost: 10 });
     }
     if (queries.length === 0) {
       queries.push({ q: `${title} official music video`, boost: 10 });

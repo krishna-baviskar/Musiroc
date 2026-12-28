@@ -4,11 +4,13 @@ import * as React from "react";
 import {
   ChevronDown,
   ExternalLink,
+  ListVideo,
   Loader2,
   Minus,
   Pause,
   Play,
   Plus,
+  SkipForward,
   Sparkles,
   Volume2,
   VolumeX,
@@ -38,6 +40,8 @@ interface KaraokeOverlayProps {
   isMuted: boolean;
   volume: number;
   offsetSec: number;
+  autoplayEnabled?: boolean;
+  isLoadingNext?: boolean;
   palette: AlbumVibePalette;
   viewMode: KaraokeViewMode;
   hasYouTubeVideo: boolean;
@@ -48,6 +52,8 @@ interface KaraokeOverlayProps {
   videoSlotRef: React.RefObject<HTMLDivElement | null>;
   onChangeViewMode: (mode: KaraokeViewMode) => void;
   onTogglePlay: () => void;
+  onPlayNext?: () => void;
+  onToggleAutoplay?: () => void;
   onSeekToSeconds: (seconds: number) => void;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
@@ -110,6 +116,8 @@ export function KaraokeOverlay({
   isMuted,
   volume,
   offsetSec,
+  autoplayEnabled = true,
+  isLoadingNext = false,
   palette,
   viewMode,
   hasYouTubeVideo,
@@ -120,6 +128,8 @@ export function KaraokeOverlay({
   videoSlotRef,
   onChangeViewMode,
   onTogglePlay,
+  onPlayNext,
+  onToggleAutoplay,
   onSeekToSeconds,
   onToggleMute,
   onChangeVolume,
@@ -175,7 +185,7 @@ export function KaraokeOverlay({
   const showVideoSlot = isSplitMode || isVideoOnlyMode;
 
   const handleLyricTap = (barNumber: number) => {
-    if (isSplitMode && hasYouTubeVideo) {
+    if (hasYouTubeVideo) {
       onSeekToBar(barNumber);
       return;
     }
@@ -539,12 +549,30 @@ export function KaraokeOverlay({
             </div>
           </div>
         ) : (
-          <div className="w-full flex flex-col items-center justify-center gap-4">
-            {lyricsBlock}
-            {hasYouTubeVideo && !isYouTubeSource && (
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 text-center px-4">
-                Video paused in Lyrics mode · Switch to Video + Lyrics to resume
-              </p>
+          <div className="relative w-full h-full flex flex-col md:flex-row items-center justify-center gap-5 px-1 sm:px-4">
+            <div className={cn("flex-1 min-w-0 flex flex-col items-center justify-center", hasYouTubeVideo && "md:pr-[220px]")}>
+              {lyricsBlock}
+            </div>
+            {/* Keep the single persistent YouTube player visibly mounted (>=200x200px) so Lyrics, Split & Video stay 100% synced and never pause or reload! */}
+            {hasYouTubeVideo && (
+              <div className="shrink-0 md:fixed md:right-5 md:bottom-24 flex flex-col items-center">
+                <div
+                  ref={videoSlotRef}
+                  className="relative w-[200px] h-[200px] min-h-[200px] min-w-[200px] rounded-2xl overflow-hidden border bg-black shadow-[0_18px_56px_rgba(0,0,0,0.68)] transition-all duration-300 ease-out motion-reduce:transition-none"
+                  style={{ borderColor: `${palette.primary}45` }}
+                >
+                  {videoError && (
+                    <YouTubeWatchFallback
+                      title={videoMetadata?.title || songTitle}
+                      channelName={videoMetadata?.channelName || artist}
+                      thumbnailUrl={videoMetadata?.thumbnailUrl || artworkUrl}
+                      watchUrl={videoError.watchUrl}
+                      message={videoError.message}
+                      accentColor={palette.primary}
+                    />
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -575,6 +603,41 @@ export function KaraokeOverlay({
           )}
           {isPlaying ? "Pause" : "Play"}
         </button>
+
+        {onPlayNext && (
+          <button
+            type="button"
+            onClick={onPlayNext}
+            disabled={isLoadingNext}
+            aria-label="Play next related song"
+            title="Skip to next best related song"
+            className="h-10 w-10 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/15 inline-flex items-center justify-center text-white cursor-pointer transition-colors disabled:opacity-60"
+          >
+            {isLoadingNext ? (
+              <Loader2 className="h-4 w-4 animate-spin" style={{ color: palette.primary }} />
+            ) : (
+              <SkipForward className="h-4 w-4" />
+            )}
+          </button>
+        )}
+
+        {onToggleAutoplay && (
+          <button
+            type="button"
+            onClick={onToggleAutoplay}
+            aria-pressed={autoplayEnabled}
+            aria-label="Toggle autoplay related songs"
+            title={autoplayEnabled ? "Autoplay ON" : "Autoplay OFF"}
+            className="h-10 px-3 rounded-full bg-white/10 hover:bg-white/18 backdrop-blur-md border font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-all"
+            style={{
+              borderColor: autoplayEnabled ? `${palette.primary}85` : "rgba(255,255,255,0.15)",
+              color: autoplayEnabled ? palette.primary : "rgba(255,255,255,0.6)",
+            }}
+          >
+            <ListVideo className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Auto</span>
+          </button>
+        )}
 
         <div className="flex items-center gap-2.5">
           <div

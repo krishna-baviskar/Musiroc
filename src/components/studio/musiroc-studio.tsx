@@ -272,6 +272,8 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
     toggleAutoplay,
     isLoadingNext,
     playNextRelated,
+    isCurrentSongLiked,
+    toggleLikeCurrentSong,
     showToast,
   } = useGlobalPlayer();
 
@@ -1761,10 +1763,29 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
                     </div>
                   )}
 
-                  <div className="min-w-0">
-                    <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-[28px] font-extrabold text-white tracking-tight truncate">
-                      {session.song.title}
-                    </h1>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-[28px] font-extrabold text-white tracking-tight truncate">
+                        {session.song.title}
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={toggleLikeCurrentSong}
+                        aria-pressed={isCurrentSongLiked}
+                        aria-label={isCurrentSongLiked ? "Unlike song" : "Like song and save to Vault"}
+                        title={isCurrentSongLiked ? "Liked in Vault — click to remove" : "Like song (save to Vault)"}
+                        className={cn(
+                          "h-8 w-8 sm:h-9 sm:w-9 rounded-full border inline-flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-90",
+                          isCurrentSongLiked
+                            ? "bg-[#FF2E93]/25 border-[#FF2E93] text-[#FF2E93] shadow-[0_0_16px_rgba(255,46,147,0.35)]"
+                            : "bg-white/[0.06] border-white/14 text-[#B4ADC9] hover:text-[#FF2E93] hover:border-[#FF2E93]/50"
+                        )}
+                      >
+                        <Heart
+                          className={cn("h-4 w-4", isCurrentSongLiked && "fill-current")}
+                        />
+                      </button>
+                    </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#B4ADC9]">
                       <Link
                         href={`/artists?artist=${encodeURIComponent(
@@ -2864,6 +2885,8 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           isMuted={isMuted}
           volume={volume}
           offsetSec={offsetSec}
+          autoplayEnabled={autoplayEnabled}
+          isLoadingNext={isLoadingNext}
           palette={palette}
           viewMode={effectiveKaraokeViewMode}
           hasYouTubeVideo={hasYouTubeVideo}
@@ -2874,6 +2897,8 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           videoSlotRef={karaokePlayerSlotRef}
           onChangeViewMode={changeKaraokeViewMode}
           onTogglePlay={togglePlayPause}
+          onPlayNext={() => void playNextRelated()}
+          onToggleAutoplay={toggleAutoplay}
           onSeekToSeconds={seekToSeconds}
           onToggleMute={() => setIsMuted((m) => !m)}
           onChangeVolume={handleChangeVolume}

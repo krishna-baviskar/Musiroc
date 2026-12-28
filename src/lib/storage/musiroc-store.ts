@@ -69,6 +69,33 @@ const BAR_DECODE_CACHE_KEY = "musiroc_bar_decodes_v2";
 const SONGS_CACHE_KEY = "musiroc_analyzed_songs_v1";
 const OFFSETS_KEY = "musiroc_lrc_offsets_v1";
 const GAME_KEY = "musiroc_daily_game_v1";
+const LIKED_SONGS_KEY = "musiroc_liked_songs_v1";
+const PLAY_HISTORY_KEY = "musiroc_play_history_v1";
+
+export interface LikedSongEntry {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string | null;
+  genre?: string | null;
+  artworkUrl?: string | null;
+  youtubeVideoId?: string | null;
+  durationMs?: number | null;
+  likedAt: string;
+}
+
+export interface PlayHistoryEntry {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string | null;
+  genre?: string | null;
+  artworkUrl?: string | null;
+  youtubeVideoId?: string | null;
+  durationMs?: number | null;
+  playCount: number;
+  lastPlayedAt: string;
+}
 
 function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
@@ -659,4 +686,87 @@ export function saveCustomTrackLyrics(songKey: string, lyrics: string): void {
     delete map[keys[0]];
   }
   safeWrite(CUSTOM_TRACK_LYRICS_KEY, map);
+}
+
+// ---------- LIKED SONGS (VAULT) ----------
+export function loadLikedSongs(): LikedSongEntry[] {
+  return safeRead<LikedSongEntry[]>(LIKED_SONGS_KEY, []);
+}
+
+export function isSongLiked(songId: string): boolean {
+  if (!songId) return false;
+  return loadLikedSongs().some((s) => s.id === songId);
+}
+
+export function toggleLikedSong(
+  entry: Omit<LikedSongEntry, "likedAt">
+): { liked: boolean; items: LikedSongEntry[] } {
+  const list = loadLikedSongs();
+  const normKey = `${entry.title.toLowerCase().trim()}::${entry.artist.toLowerCase().trim()}`;
+  const existsIdx = list.findIndex(
+    (s) =>
+      s.id === entry.id ||
+      `${s.title.toLowerCase().trim()}::${s.artist.toLowerCase().trim()}` === normKey
+  );
+  if (existsIdx >= 0) {
+    const next = list.filter((_, i) => i !== existsIdx);
+    safeWrite(LIKED_SONGS_KEY, next);
+    return { liked: false, items: next };
+  }
+  const next: LikedSongEntry[] = [
+    { ...entry, likedAt: new Date().toISOString() },
+    ...list,
+  ].slice(0, 200);
+  safeWrite(LIKED_SONGS_KEY, next);
+  return { liked: true, items: next };
+}
+
+export function removeLikedSong(songId: string): LikedSongEntry[] {
+  const next = loadLikedSongs().filter((s) => s.id !== songId);
+  safeWrite(LIKED_SONGS_KEY, next);
+  return next;
+}
+
+// ---------- PLAYED MUSIC HISTORY (VAULT) ----------
+export function loadPlayHistory(): PlayHistoryEntry[] {
+  return safeRead<PlayHistoryEntry[]>(PLAY_HISTORY_KEY, []);
+}
+
+export function recordPlayedSong(
+  entry: Omit<PlayHistoryEntry, "playCount" | "lastPlayedAt">
+): PlayHistoryEntry[] {
+  if (!entry.title.trim()) return loadPlayHistory();
+  const list = loadPlayHistory();
+  const normKey = `${entry.title.toLowerCase().trim()}::${entry.artist.toLowerCase().trim()}`;
+  const existingIdx = list.findIndex(
+    (s) =>
+      s.id === entry.id ||
+      `${s.title.toLowerCase().trim()}::${s.artist.toLowerCase().trim()}` === normKey
+  );
+  const existing = existingIdx >= 0 ? list[existingIdx] : null;
+  const filtered = existingIdx >= 0 ? list.filter((_, i) => i !== existingIdx) : list;
+  const updated: PlayHistoryEntry = {
+    ...entry,
+    artworkUrl: entry.artworkUrl || existing?.artworkUrl || null,
+    youtubeVideoId: entry.youtubeVideoId || existing?.youtubeVideoId || null,
+    album: entry.album || existing?.album || null,
+    genre: entry.genre || existing?.genre || null,
+    durationMs: entry.durationMs || existing?.durationMs || null,
+    playCount: (existing?.playCount ?? 0) + 1,
+    lastPlayedAt: new Date().toISOString(),
+  };
+  const next = [updated, ...filtered].slice(0, 100);
+  safeWrite(PLAY_HISTORY_KEY, next);
+  return next;
+}
+
+export function removePlayHistoryItem(songId: string): PlayHistoryEntry[] {
+  const next = loadPlayHistory().filter((s) => s.id !== songId);
+  safeWrite(PLAY_HISTORY_KEY, next);
+  return next;
+}
+
+export function clearPlayHistory(): PlayHistoryEntry[] {
+  safeWrite(PLAY_HISTORY_KEY, []);
+  return [];
 }

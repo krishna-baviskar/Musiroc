@@ -482,19 +482,6 @@ async function searchWithYouTubeDataApi(
   return fetchVideosByIdsFromDataApi(ids, apiKey);
 }
 
-async function fetchMetadataByIdWithYtSearch(videoId: string): Promise<YouTubeVideoMetadata | null> {
-  try {
-    const info = await Promise.race([
-      yts({ videoId }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
-    ]);
-    if (!info || !info.videoId) return null;
-    return mapYtSearchVideoToMetadata(info);
-  } catch {
-    return null;
-  }
-}
-
 async function searchWithYtSearch(
   cleanTitle: string,
   primaryArtist: string,
@@ -505,36 +492,49 @@ async function searchWithYtSearch(
   const queries = Array.from(
     new Set([
       `${cleanTitle} ${primaryArtist} official music video`.trim(),
-      `${cleanTitle} ${primaryArtist} official lyric video`.trim(),
-      `${cleanTitle} ${primaryArtist} official audio`.trim(),
-      `${cleanTitle} ${primaryArtist}`.trim(),
+      `${cleanTitle} ${primaryArtist} official`.trim(),
     ])
   ).filter(Boolean);
 
   const byId = new Map<string, YouTubeVideoMetadata>();
-
-  for (const query of queries) {
-    try {
-      const result = await Promise.race([
+  const settled = await Promise.allSettled(
+    queries.map((query) =>
+      Promise.race([
         yts(query),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+      ])
+    )
+  );
+
+  for (const entry of settled) {
+    if (entry.status !== "fulfilled") continue;
+    for (const v of entry.value?.videos?.slice(0, 10) ?? []) {
+      const mapped = mapYtSearchVideoToMetadata(v);
+      if (mapped && !byId.has(mapped.videoId)) {
+        byId.set(mapped.videoId, mapped);
+      }
+    }
+  }
+
+  // Only run a broader fallback if the parallel official queries returned zero decent hits
+  const hasGoodMatch = Array.from(byId.values()).some(
+    (candidate) =>
+      scoreCandidate(candidate, originalTitle, originalArtist, targetDurationSec) >= 90
+  );
+  if (!hasGoodMatch && (cleanTitle || primaryArtist)) {
+    try {
+      const fallback = await Promise.race([
+        yts(`${cleanTitle} ${primaryArtist}`.trim()),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
       ]);
-      for (const v of result?.videos?.slice(0, 10) ?? []) {
+      for (const v of fallback?.videos?.slice(0, 10) ?? []) {
         const mapped = mapYtSearchVideoToMetadata(v);
         if (mapped && !byId.has(mapped.videoId)) {
           byId.set(mapped.videoId, mapped);
         }
       }
-
-      // Stop early if we already found a strong official music video match
-      const hasStrongOfficialMv = Array.from(byId.values()).some(
-        (candidate) =>
-          candidate.videoType === "official_music_video" &&
-          scoreCandidate(candidate, originalTitle, originalArtist, targetDurationSec) >= 165
-      );
-      if (hasStrongOfficialMv) break;
     } catch {
-      // Try next query variant
+      // Ignore fallback error
     }
   }
 
@@ -581,18 +581,39 @@ export async function resolveYouTubeVideo(
     const canUseDataApi = apiKey.length > 0 && Date.now() >= quotaCooldownUntilMs;
     let quotaFallback = false;
 
-    // 1. Reuse existing valid YouTube video ID whenever provided (still enrich & verify embeddability!)
+    // 1. Reuse existing valid YouTube video ID immediately (skip blocking HTML scrape so playback starts in ms!)
     if (existingVideoId) {
-      let existingMeta: YouTubeVideoMetadata | null = null;
-      if (canUseDataApi) {
-        const res = await fetchVideosByIdsFromDataApi([existingVideoId], apiKey);
-        quotaFallback = res.quotaExceeded;
-        existingMeta = res.items[0] ?? null;
-      }
-      if (!existingMeta) {
-        existingMeta = await fetchMetadataByIdWithYtSearch(existingVideoId);
+      const fastMeta: YouTubeVideoMetadata = {
+        videoId: existingVideoId,
+        title: rawTitle,
+        channelName: primaryArtist,
+        channelId: null,
+        thumbnailUrl: `https://i.ytimg.com/vi/${existingVideoId}/hqdefault.jpg`,
+        description: "",
+        durationSec: targetDurationSec,
+        publishedAt: null,
+        watchUrl: buildYouTubeWatchUrl(existingVideoId),
+        embeddable: true,
+        videoType: classifyVideoType(rawTitle, primaryArtist),
+        source: "provided",
+      };
+
+      // Only hit Data API when configured; never block on slow yt-search single-video HTML scrape
+      if (!canUseDataApi) {
+        const result: ResolvedYouTubeVideoResult = {
+          video: fastMeta,
+          fallbackVideos: [],
+          fallbackIds: [],
+          quotaFallback,
+          cached: false,
+        };
+        setCachedEntry(cacheKey, result);
+        return result;
       }
 
+      const res = await fetchVideosByIdsFromDataApi([existingVideoId], apiKey);
+      quotaFallback = res.quotaExceeded;
+      const existingMeta = res.items[0] ?? null;
       if (existingMeta && existingMeta.embeddable) {
         const result: ResolvedYouTubeVideoResult = {
           video: existingMeta,
@@ -604,25 +625,9 @@ export async function resolveYouTubeVideo(
         setCachedEntry(cacheKey, result);
         return result;
       }
-
       if (!existingMeta) {
-        // Metadata lookup failed temporarily — still honor the provided valid video ID so playback isn't blocked.
-        const fallbackMeta: YouTubeVideoMetadata = {
-          videoId: existingVideoId,
-          title: rawTitle,
-          channelName: primaryArtist,
-          channelId: null,
-          thumbnailUrl: `https://i.ytimg.com/vi/${existingVideoId}/hqdefault.jpg`,
-          description: "",
-          durationSec: targetDurationSec,
-          publishedAt: null,
-          watchUrl: buildYouTubeWatchUrl(existingVideoId),
-          embeddable: true,
-          videoType: classifyVideoType(rawTitle, primaryArtist),
-          source: "provided",
-        };
         return {
-          video: fallbackMeta,
+          video: fastMeta,
           fallbackVideos: [],
           fallbackIds: [],
           quotaFallback,
@@ -683,22 +688,8 @@ export async function resolveYouTubeVideo(
     const best = ranked[0]?.video ?? null;
     const fallbackVideos = ranked.slice(1, 5).map((entry) => entry.video);
 
-    // Enrich top yt-search pick with full single-video metadata (full description, exact uploadDate)
-    let finalVideo = best;
-    if (best && best.source === "yt_search" && !best.publishedAt) {
-      const enriched = await fetchMetadataByIdWithYtSearch(best.videoId);
-      if (enriched) {
-        finalVideo = {
-          ...best,
-          description: enriched.description || best.description,
-          publishedAt: enriched.publishedAt || best.publishedAt,
-          thumbnailUrl: enriched.thumbnailUrl || best.thumbnailUrl,
-          durationSec: enriched.durationSec || best.durationSec,
-          credits: enriched.credits ?? best.credits,
-          streamingLinks: enriched.streamingLinks ?? best.streamingLinks,
-        };
-      }
-    }
+    // Return immediately without a second blocking yt-search scrape; full credits/description load lazily via /api/songs/info.
+    const finalVideo = best;
 
     const result: ResolvedYouTubeVideoResult = {
       video: finalVideo,
