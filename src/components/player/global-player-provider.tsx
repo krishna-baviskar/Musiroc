@@ -1,0 +1,1081 @@
+"use client";
+
+import * as React from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { ArrowUpRight, Pause, Play, X } from "lucide-react";
+import {
+  YouTubeAudioEngine,
+  YouTubeWatchFallback,
+  type YouTubePlayerController,
+  type YouTubePlayerErrorInfo,
+} from "@/components/studio/youtube-audio-engine";
+import type { KaraokeViewMode } from "@/components/studio/karaoke-overlay";
+import {
+  DEFAULT_VIBE_PALETTE,
+  extractAlbumPalette,
+  type AlbumVibePalette,
+} from "@/lib/vibe/color-extractor";
+import { saveSongOffset } from "@/lib/storage/musiroc-store";
+import { cn } from "@/lib/utils";
+import type { PlayableSongResult } from "@/app/api/songs/search/route";
+import type { SyncedBarItem } from "@/app/api/songs/load/route";
+import type {
+  LanguageDetectionResult,
+  RhymeGroup,
+  YouTubeVideoMetadata,
+} from "@/types/analysis";
+
+export interface LoadedSongSession {
+  song: PlayableSongResult;
+  foundLyrics: boolean;
+  synced: boolean;
+  lyricsSource: string;
+  youtubeVideoId: string | null;
+  youtubeFallbackIds: string[];
+  youtubeDurationSec: number | null;
+  youtubeVideoMetadata: YouTubeVideoMetadata | null;
+  youtubeFallbackVideos: YouTubeVideoMetadata[];
+  language: LanguageDetectionResult | null;
+  bars: SyncedBarItem[];
+  rhymeGroups: RhymeGroup[];
+  metrics: {
+    totalBars: number;
+    rhymeDensity: number;
+    internalRhymeCount: number;
+    multisyllabicRhymeCount: number;
+    avgSyllablesPerBar: number;
+    rhymeGroupCount: number;
+    endRhymeScheme: string;
+  } | null;
+}
+
+interface FloatingPos {
+  x: number;
+  y: number;
+}
+
+const FLOATING_POS_KEY = "musiroc_floating_player_pos_v1";
+const PLAYER_SNAPSHOT_KEY = "musiroc_active_player_snapshot_v1";
+export const STUDIO_UI_STATE_KEY = "musiroc_studio_ui_state_v1";
+
+interface PersistedPlayerSnapshot {
+  session: LoadedSongSession;
+  currentTime: number;
+  duration: number;
+  offsetSec: number;
+  volume: number;
+  isMuted: boolean;
+  karaokeOpen: boolean;
+  karaokeViewMode: KaraokeViewMode;
+  activeYtVideoId: string | null;
+}
+
+function readPlayerSnapshot(): PersistedPlayerSnapshot | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PLAYER_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedPlayerSnapshot>;
+    if (!parsed?.session?.song?.id) return null;
+    return {
+      session: parsed.session,
+      currentTime:
+        typeof parsed.currentTime === "number" && Number.isFinite(parsed.currentTime)
+          ? Math.max(0, parsed.currentTime)
+          : 0,
+      duration:
+        typeof parsed.duration === "number" && Number.isFinite(parsed.duration)
+          ? Math.max(0, parsed.duration)
+          : 0,
+      offsetSec:
+        typeof parsed.offsetSec === "number" && Number.isFinite(parsed.offsetSec)
+          ? parsed.offsetSec
+          : 0,
+      volume:
+        typeof parsed.volume === "number" && Number.isFinite(parsed.volume)
+          ? Math.max(0, Math.min(100, Math.round(parsed.volume)))
+          : 80,
+      isMuted: Boolean(parsed.isMuted),
+      karaokeOpen: Boolean(parsed.karaokeOpen),
+      karaokeViewMode:
+        parsed.karaokeViewMode === "lyrics" ||
+        parsed.karaokeViewMode === "video-lyrics" ||
+        parsed.karaokeViewMode === "video"
+          ? parsed.karaokeViewMode
+          : "video-lyrics",
+      activeYtVideoId:
+        typeof parsed.activeYtVideoId === "string" ? parsed.activeYtVideoId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePlayerSnapshot(snapshot: PersistedPlayerSnapshot): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PLAYER_SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function clearPersistedPlayerState(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(PLAYER_SNAPSHOT_KEY);
+    window.localStorage.removeItem(STUDIO_UI_STATE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+function readSavedPos(): FloatingPos | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(FLOATING_POS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FloatingPos>;
+    if (typeof parsed.x === "number" && typeof parsed.y === "number") {
+      return { x: parsed.x, y: parsed.y };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedPos(pos: FloatingPos): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(FLOATING_POS_KEY, JSON.stringify(pos));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function clampToViewport(pos: FloatingPos, width: number, height: number): FloatingPos {
+  if (typeof window === "undefined") return pos;
+  const pad = 12;
+  const maxX = Math.max(pad, window.innerWidth - width - pad);
+  const maxY = Math.max(pad, window.innerHeight - height - pad);
+  return {
+    x: Math.round(Math.max(pad, Math.min(maxX, pos.x))),
+    y: Math.round(Math.max(pad, Math.min(maxY, pos.y))),
+  };
+}
+
+interface GlobalPlayerContextValue {
+  session: LoadedSongSession | null;
+  setSession: React.Dispatch<React.SetStateAction<LoadedSongSession | null>>;
+  palette: AlbumVibePalette;
+  isPlaying: boolean;
+  setIsPlaying: React.Dispatch<React.SetStateAction<boolean>>;
+  isBuffering: boolean;
+  setIsBuffering: React.Dispatch<React.SetStateAction<boolean>>;
+  isMuted: boolean;
+  setIsMuted: React.Dispatch<React.SetStateAction<boolean>>;
+  volume: number;
+  currentTime: number;
+  setCurrentTime: React.Dispatch<React.SetStateAction<number>>;
+  duration: number;
+  setDuration: React.Dispatch<React.SetStateAction<number>>;
+  autoplayBlocked: boolean;
+  setAutoplayBlocked: React.Dispatch<React.SetStateAction<boolean>>;
+  offsetSec: number;
+  setOffsetSec: React.Dispatch<React.SetStateAction<number>>;
+  ytFailed: boolean;
+  setYtFailed: React.Dispatch<React.SetStateAction<boolean>>;
+  ytError: YouTubePlayerErrorInfo | null;
+  setYtError: React.Dispatch<React.SetStateAction<YouTubePlayerErrorInfo | null>>;
+  activeYtVideoId: string | null;
+  setActiveYtVideoId: React.Dispatch<React.SetStateAction<string | null>>;
+  karaokeOpen: boolean;
+  setKaraokeOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  karaokeViewMode: KaraokeViewMode;
+  setKaraokeViewMode: React.Dispatch<React.SetStateAction<KaraokeViewMode>>;
+  effectiveKaraokeViewMode: KaraokeViewMode;
+  hasYouTubeVideo: boolean;
+  hasLyricsLoaded: boolean;
+  isPureLyricsMode: boolean;
+  useFullYouTube: boolean;
+  activeVideoMetadata: YouTubeVideoMetadata | null;
+  audioRef: React.RefObject<HTMLAudioElement | null>;
+  ytControllerRef: React.RefObject<YouTubePlayerController | null>;
+  savedYtResumeRef: React.MutableRefObject<{
+    videoId: string;
+    timeSec: number;
+    wasPlaying: boolean;
+  } | null>;
+  studioPlayerSlotRef: React.RefObject<HTMLDivElement | null>;
+  karaokePlayerSlotRef: React.RefObject<HTMLDivElement | null>;
+  togglePlayPause: () => void;
+  seekToSeconds: (sec: number) => void;
+  handleChangeVolume: (nextVol: number) => void;
+  adjustOffset: (delta: number) => number | null;
+  changeKaraokeViewMode: (mode: KaraokeViewMode) => void;
+  clearSession: () => void;
+  toastMsg: string | null;
+  showToast: (msg: string) => void;
+}
+
+const GlobalPlayerContext = React.createContext<GlobalPlayerContextValue | null>(null);
+
+export function useGlobalPlayer(): GlobalPlayerContextValue {
+  const ctx = React.useContext(GlobalPlayerContext);
+  if (!ctx) {
+    throw new Error("useGlobalPlayer must be used inside GlobalPlayerProvider");
+  }
+  return ctx;
+}
+
+export function GlobalPlayerProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const isOnStudio = pathname === "/";
+
+  const [session, setSession] = React.useState<LoadedSongSession | null>(null);
+  const [palette, setPalette] = React.useState<AlbumVibePalette>(DEFAULT_VIBE_PALETTE);
+
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const ytControllerRef = React.useRef<YouTubePlayerController | null>(null);
+  const savedYtResumeRef = React.useRef<{
+    videoId: string;
+    timeSec: number;
+    wasPlaying: boolean;
+  } | null>(null);
+
+  const [ytFailed, setYtFailed] = React.useState(false);
+  const [ytError, setYtError] = React.useState<YouTubePlayerErrorInfo | null>(null);
+  const [activeYtVideoId, setActiveYtVideoId] = React.useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = React.useState(false);
+  const [isBuffering, setIsBuffering] = React.useState(false);
+  const [isMuted, setIsMuted] = React.useState(false);
+  const [volume, setVolume] = React.useState(80);
+  const [currentTime, setCurrentTime] = React.useState(0);
+  const [duration, setDuration] = React.useState(0);
+  const [autoplayBlocked, setAutoplayBlocked] = React.useState(false);
+  const [offsetSec, setOffsetSec] = React.useState(0);
+
+  const [karaokeOpen, setKaraokeOpen] = React.useState(false);
+  const [karaokeViewMode, setKaraokeViewMode] = React.useState<KaraokeViewMode>("video-lyrics");
+  const [isLayoutTransitioning, setIsLayoutTransitioning] = React.useState(false);
+  const [isDraggingFloating, setIsDraggingFloating] = React.useState(false);
+
+  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const studioPlayerSlotRef = React.useRef<HTMLDivElement | null>(null);
+  const karaokePlayerSlotRef = React.useRef<HTMLDivElement | null>(null);
+  const floatingPlayerSlotRef = React.useRef<HTMLDivElement | null>(null);
+  const floatingWidgetRef = React.useRef<HTMLDivElement | null>(null);
+  const persistentPlayerFrameRef = React.useRef<HTMLDivElement | null>(null);
+
+  const [floatingPos, setFloatingPos] = React.useState<FloatingPos | null>(null);
+  const snapshotHydratedRef = React.useRef(false);
+  const lastSnapshotSaveMsRef = React.useRef(0);
+  const latestSnapshotRef = React.useRef<PersistedPlayerSnapshot | null>(null);
+  const dragStateRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const showToast = React.useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg((curr) => (curr === msg ? null : curr));
+    }, 2200);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Restore last active song/view/timestamp across full page reloads (never jumps back to Home until user wants it!)
+  React.useEffect(() => {
+    if (snapshotHydratedRef.current) return;
+    snapshotHydratedRef.current = true;
+    if (typeof window === "undefined") return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (pathname === "/" && params.has("q")) return;
+
+    const snap = readPlayerSnapshot();
+    if (!snap) return;
+
+    const resumeId = snap.activeYtVideoId || snap.session.youtubeVideoId;
+    if (resumeId) {
+      savedYtResumeRef.current = {
+        videoId: resumeId,
+        timeSec: snap.currentTime,
+        wasPlaying: false,
+      };
+    }
+
+    setVolume(snap.volume);
+    setIsMuted(snap.isMuted);
+    setOffsetSec(snap.offsetSec);
+    setCurrentTime(snap.currentTime);
+    setDuration(snap.duration);
+    setActiveYtVideoId(resumeId ?? null);
+    setKaraokeViewMode(snap.karaokeViewMode);
+    if (pathname === "/") {
+      setKaraokeOpen(snap.karaokeOpen);
+    }
+    setSession(snap.session);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep latest snapshot ref fresh for synchronous save on reload/unload
+  React.useEffect(() => {
+    if (!snapshotHydratedRef.current) return;
+    if (!session) {
+      latestSnapshotRef.current = null;
+      return;
+    }
+    const snap: PersistedPlayerSnapshot = {
+      session,
+      currentTime,
+      duration,
+      offsetSec,
+      volume,
+      isMuted,
+      karaokeOpen,
+      karaokeViewMode,
+      activeYtVideoId,
+    };
+    latestSnapshotRef.current = snap;
+  }, [
+    session,
+    currentTime,
+    duration,
+    offsetSec,
+    volume,
+    isMuted,
+    karaokeOpen,
+    karaokeViewMode,
+    activeYtVideoId,
+  ]);
+
+  // Persist immediately on structural state changes (song, view mode, karaoke, offset, volume, mute)
+  React.useEffect(() => {
+    if (!snapshotHydratedRef.current || !session || !latestSnapshotRef.current) return;
+    lastSnapshotSaveMsRef.current = Date.now();
+    writePlayerSnapshot(latestSnapshotRef.current);
+  }, [session, karaokeOpen, karaokeViewMode, offsetSec, volume, isMuted, activeYtVideoId]);
+
+  // Persist playback timestamp periodically (throttled) and right before page reload
+  React.useEffect(() => {
+    if (!snapshotHydratedRef.current || !session || !latestSnapshotRef.current) return;
+    const now = Date.now();
+    if (now - lastSnapshotSaveMsRef.current >= 2000) {
+      lastSnapshotSaveMsRef.current = now;
+      writePlayerSnapshot(latestSnapshotRef.current);
+    }
+  }, [currentTime, duration, session]);
+
+  React.useEffect(() => {
+    const flushSnapshot = () => {
+      const snap = latestSnapshotRef.current;
+      if (!snap) return;
+      const liveTime = ytControllerRef.current?.getCurrentTime();
+      const liveDur = ytControllerRef.current?.getDuration();
+      writePlayerSnapshot({
+        ...snap,
+        currentTime:
+          typeof liveTime === "number" && Number.isFinite(liveTime) && liveTime >= 0
+            ? liveTime
+            : snap.currentTime,
+        duration:
+          typeof liveDur === "number" && Number.isFinite(liveDur) && liveDur > 0
+            ? liveDur
+            : snap.duration,
+      });
+    };
+    window.addEventListener("beforeunload", flushSnapshot);
+    window.addEventListener("pagehide", flushSnapshot);
+    return () => {
+      window.removeEventListener("beforeunload", flushSnapshot);
+      window.removeEventListener("pagehide", flushSnapshot);
+    };
+  }, []);
+
+  // Extract 3 dominant album colors whenever active song artwork changes
+  React.useEffect(() => {
+    let active = true;
+    if (!session?.song.artworkUrl) {
+      setPalette(DEFAULT_VIBE_PALETTE);
+      return;
+    }
+    extractAlbumPalette(session.song.artworkUrl).then((pal) => {
+      if (active) setPalette(pal);
+    });
+    return () => {
+      active = false;
+    };
+  }, [session?.song.artworkUrl]);
+
+  // When leaving Studio route, close fullscreen Karaoke so the draggable floating player takes over smoothly
+  React.useEffect(() => {
+    if (!isOnStudio && karaokeOpen) {
+      setKaraokeOpen(false);
+    }
+  }, [isOnStudio, karaokeOpen]);
+
+  const hasYouTubeVideo = Boolean(session?.youtubeVideoId && !ytFailed);
+  const hasLyricsLoaded = Boolean(session?.foundLyrics && session.bars.length > 0);
+  const effectiveKaraokeViewMode: KaraokeViewMode = hasLyricsLoaded
+    ? hasYouTubeVideo
+      ? karaokeViewMode
+      : "lyrics"
+    : "video";
+  const isPureLyricsMode =
+    isOnStudio && karaokeOpen && hasLyricsLoaded && effectiveKaraokeViewMode === "lyrics";
+  const useFullYouTube = Boolean(hasYouTubeVideo && !isPureLyricsMode);
+
+  const activeVideoMetadata = React.useMemo<YouTubeVideoMetadata | null>(() => {
+    if (!session) return null;
+    if (activeYtVideoId) {
+      if (session.youtubeVideoMetadata?.videoId === activeYtVideoId) {
+        return session.youtubeVideoMetadata;
+      }
+      const fb = session.youtubeFallbackVideos.find((v) => v.videoId === activeYtVideoId);
+      if (fb) return fb;
+    }
+    return session.youtubeVideoMetadata ?? null;
+  }, [session, activeYtVideoId]);
+
+  const showFloatingWidget = Boolean(
+    !isOnStudio && session && (useFullYouTube || ytError || session.song.previewUrl)
+  );
+
+  // Sync standalone <audio> preview volume
+  React.useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
+    }
+  }, [volume, useFullYouTube, session?.song.previewUrl]);
+
+  // Synchronize the single persistent YouTube player frame over the active slot (Studio, Karaoke, or Floating Disc)
+  const syncPlayerFrameNow = React.useCallback(() => {
+    const frame = persistentPlayerFrameRef.current;
+    if (!frame) return;
+
+    const target = !isOnStudio
+      ? floatingPlayerSlotRef.current
+      : karaokeOpen
+      ? karaokePlayerSlotRef.current
+      : studioPlayerSlotRef.current;
+
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const computedRadius = window.getComputedStyle(target).borderRadius || "16px";
+    frame.style.left = `${Math.round(rect.left)}px`;
+    frame.style.top = `${Math.round(rect.top)}px`;
+    frame.style.width = `${Math.max(200, Math.round(rect.width))}px`;
+    frame.style.height = `${Math.max(200, Math.round(rect.height))}px`;
+    frame.style.borderRadius = computedRadius;
+    frame.style.zIndex = !isOnStudio ? "46" : karaokeOpen ? "51" : "35";
+  }, [isOnStudio, karaokeOpen]);
+
+  // Smoothly animate slot changes when toggling Karaoke, viewing modes, or switching routes
+  React.useEffect(() => {
+    if (!useFullYouTube || isDraggingFloating) return;
+    setIsLayoutTransitioning(true);
+    const timer = setTimeout(() => setIsLayoutTransitioning(false), 340);
+    return () => clearTimeout(timer);
+  }, [isOnStudio, karaokeOpen, effectiveKaraokeViewMode, useFullYouTube, isDraggingFloating]);
+
+  // Initialize & re-clamp floating widget position on mount / resize / mode switch
+  React.useEffect(() => {
+    if (!showFloatingWidget) return;
+    const measureAndClamp = () => {
+      const el = floatingWidgetRef.current;
+      const rect = el?.getBoundingClientRect();
+      const w = rect?.width || (useFullYouTube || ytError ? 326 : 112);
+      const h = rect?.height || (useFullYouTube || ytError ? 216 : 112);
+      setFloatingPos((prev) => {
+        const base =
+          prev ??
+          readSavedPos() ?? {
+            x: window.innerWidth - w - 20,
+            y: window.innerHeight - h - 88,
+          };
+        return clampToViewport(base, w, h);
+      });
+    };
+    const raf = requestAnimationFrame(measureAndClamp);
+    window.addEventListener("resize", measureAndClamp, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", measureAndClamp);
+    };
+  }, [showFloatingWidget, useFullYouTube, ytError]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!useFullYouTube) return;
+    let rafId = 0;
+    const scheduleUpdate = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(syncPlayerFrameNow);
+    };
+
+    syncPlayerFrameNow();
+    const followTimer = setTimeout(scheduleUpdate, 60);
+    const settleTimer = setTimeout(scheduleUpdate, 360);
+
+    const observer = new ResizeObserver(scheduleUpdate);
+    if (studioPlayerSlotRef.current) observer.observe(studioPlayerSlotRef.current);
+    if (karaokePlayerSlotRef.current) observer.observe(karaokePlayerSlotRef.current);
+    if (floatingPlayerSlotRef.current) observer.observe(floatingPlayerSlotRef.current);
+
+    window.addEventListener("scroll", scheduleUpdate, { passive: true, capture: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      clearTimeout(followTimer);
+      clearTimeout(settleTimer);
+      observer.disconnect();
+      window.removeEventListener("scroll", scheduleUpdate, { capture: true });
+      window.removeEventListener("resize", scheduleUpdate);
+    };
+  }, [useFullYouTube, isOnStudio, karaokeOpen, effectiveKaraokeViewMode, session?.song.id, floatingPos, syncPlayerFrameNow]);
+
+  const togglePlayPause = React.useCallback(() => {
+    if (useFullYouTube && ytControllerRef.current) {
+      if (isPlaying) {
+        ytControllerRef.current.pause();
+        setIsPlaying(false);
+      } else {
+        ytControllerRef.current.play();
+        setIsPlaying(true);
+        setAutoplayBlocked(false);
+      }
+      return;
+    }
+
+    const el = audioRef.current;
+    if (!el || !session?.song.previewUrl) {
+      if (isPureLyricsMode && hasYouTubeVideo) {
+        showToast("Switch to Video + Lyrics to resume full playback");
+      }
+      return;
+    }
+    if (el.paused) {
+      el.play()
+        .then(() => {
+          setIsPlaying(true);
+          setAutoplayBlocked(false);
+        })
+        .catch(() => setIsPlaying(false));
+    } else {
+      el.pause();
+      setIsPlaying(false);
+    }
+  }, [session, useFullYouTube, isPlaying, isPureLyricsMode, hasYouTubeVideo, showToast]);
+
+  const handleChangeVolume = React.useCallback(
+    (nextVol: number) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+      setVolume(clamped);
+      if (clamped === 0) {
+        setIsMuted(true);
+      } else if (isMuted) {
+        setIsMuted(false);
+      }
+      if (useFullYouTube && ytControllerRef.current) {
+        ytControllerRef.current.setVolume(clamped);
+        ytControllerRef.current.setMuted(clamped === 0);
+      }
+      if (audioRef.current) {
+        audioRef.current.volume = clamped / 100;
+      }
+    },
+    [isMuted, useFullYouTube]
+  );
+
+  const seekToSeconds = React.useCallback(
+    (sec: number) => {
+      const clamped = Math.max(0, duration > 0 ? Math.min(duration, sec) : sec);
+      if (useFullYouTube && ytControllerRef.current) {
+        ytControllerRef.current.seekTo(clamped);
+        setCurrentTime(clamped);
+        return;
+      }
+      if (audioRef.current) {
+        audioRef.current.currentTime = clamped;
+        setCurrentTime(clamped);
+      }
+    },
+    [duration, useFullYouTube]
+  );
+
+  const adjustOffset = React.useCallback(
+    (delta: number): number | null => {
+      if (!session) return null;
+      let nextVal = 0;
+      setOffsetSec((prev) => {
+        nextVal = Number(Math.max(-10, Math.min(10, prev + delta)).toFixed(1));
+        saveSongOffset(session.song.id, nextVal);
+        showToast(`Lyric sync offset ${nextVal >= 0 ? `+${nextVal}s` : `${nextVal}s`}`);
+        return nextVal;
+      });
+      return nextVal;
+    },
+    [session, showToast]
+  );
+
+  const changeKaraokeViewMode = React.useCallback(
+    (mode: KaraokeViewMode) => {
+      if (!session) return;
+      if (mode === "lyrics" && hasYouTubeVideo && !isPureLyricsMode) {
+        const resumeTime = ytControllerRef.current?.getCurrentTime() || currentTime;
+        savedYtResumeRef.current = {
+          videoId: activeYtVideoId || session.youtubeVideoId || "",
+          timeSec: resumeTime,
+          wasPlaying: isPlaying,
+        };
+        try {
+          ytControllerRef.current?.pause();
+        } catch {
+          // Ignore
+        }
+        ytControllerRef.current = null;
+        setIsPlaying(false);
+        setIsBuffering(false);
+      }
+      if (mode !== "lyrics" && audioRef.current) {
+        audioRef.current.pause();
+      }
+      setKaraokeViewMode(mode);
+    },
+    [session, hasYouTubeVideo, isPureLyricsMode, currentTime, activeYtVideoId, isPlaying]
+  );
+
+  const clearSession = React.useCallback(() => {
+    try {
+      ytControllerRef.current?.pause();
+    } catch {
+      // Ignore cleanup errors
+    }
+    ytControllerRef.current = null;
+    try {
+      audioRef.current?.pause();
+    } catch {
+      // Ignore
+    }
+    savedYtResumeRef.current = null;
+    latestSnapshotRef.current = null;
+    clearPersistedPlayerState();
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setYtFailed(false);
+    setYtError(null);
+    setActiveYtVideoId(null);
+    setCurrentTime(0);
+    setDuration(0);
+    setAutoplayBlocked(false);
+    setKaraokeOpen(false);
+    setSession(null);
+  }, []);
+
+  // Drag handlers for the floating spinning vinyl disc widget (drag > 5px, else click = play/pause!)
+  const handleDiscPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const widget = floatingWidgetRef.current;
+    if (!widget) return;
+    const rect = widget.getBoundingClientRect();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleDiscPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) > 5) {
+      drag.moved = true;
+      setIsDraggingFloating(true);
+    }
+    if (!drag.moved) return;
+
+    const widget = floatingWidgetRef.current;
+    if (!widget) return;
+    const rect = widget.getBoundingClientRect();
+    const clamped = clampToViewport(
+      { x: drag.originX + dx, y: drag.originY + dy },
+      rect.width,
+      rect.height
+    );
+    widget.style.left = `${clamped.x}px`;
+    widget.style.top = `${clamped.y}px`;
+    syncPlayerFrameNow();
+  };
+
+  const handleDiscPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+
+    if (!drag.moved) {
+      // Quick click on the spinning disc stops/resumes playback!
+      togglePlayPause();
+      return;
+    }
+
+    setIsDraggingFloating(false);
+    const widget = floatingWidgetRef.current;
+    if (!widget) return;
+    const rect = widget.getBoundingClientRect();
+    const finalPos = clampToViewport({ x: rect.left, y: rect.top }, rect.width, rect.height);
+    setFloatingPos(finalPos);
+    writeSavedPos(finalPos);
+    requestAnimationFrame(syncPlayerFrameNow);
+  };
+
+  const value = React.useMemo<GlobalPlayerContextValue>(
+    () => ({
+      session,
+      setSession,
+      palette,
+      isPlaying,
+      setIsPlaying,
+      isBuffering,
+      setIsBuffering,
+      isMuted,
+      setIsMuted,
+      volume,
+      currentTime,
+      setCurrentTime,
+      duration,
+      setDuration,
+      autoplayBlocked,
+      setAutoplayBlocked,
+      offsetSec,
+      setOffsetSec,
+      ytFailed,
+      setYtFailed,
+      ytError,
+      setYtError,
+      activeYtVideoId,
+      setActiveYtVideoId,
+      karaokeOpen,
+      setKaraokeOpen,
+      karaokeViewMode,
+      setKaraokeViewMode,
+      effectiveKaraokeViewMode,
+      hasYouTubeVideo,
+      hasLyricsLoaded,
+      isPureLyricsMode,
+      useFullYouTube,
+      activeVideoMetadata,
+      audioRef,
+      ytControllerRef,
+      savedYtResumeRef,
+      studioPlayerSlotRef,
+      karaokePlayerSlotRef,
+      togglePlayPause,
+      seekToSeconds,
+      handleChangeVolume,
+      adjustOffset,
+      changeKaraokeViewMode,
+      clearSession,
+      toastMsg,
+      showToast,
+    }),
+    [
+      session,
+      palette,
+      isPlaying,
+      isBuffering,
+      isMuted,
+      volume,
+      currentTime,
+      duration,
+      autoplayBlocked,
+      offsetSec,
+      ytFailed,
+      ytError,
+      activeYtVideoId,
+      karaokeOpen,
+      karaokeViewMode,
+      effectiveKaraokeViewMode,
+      hasYouTubeVideo,
+      hasLyricsLoaded,
+      isPureLyricsMode,
+      useFullYouTube,
+      activeVideoMetadata,
+      togglePlayPause,
+      seekToSeconds,
+      handleChangeVolume,
+      adjustOffset,
+      changeKaraokeViewMode,
+      clearSession,
+      toastMsg,
+      showToast,
+    ]
+  );
+
+  const showFloatingVideoSlot = useFullYouTube || Boolean(ytError);
+
+  return (
+    <GlobalPlayerContext.Provider value={value}>
+      {children}
+
+      {/* Fallback HTML5 Audio Element (lives globally across all routes when YouTube isn't active) */}
+      {!useFullYouTube && session?.song.previewUrl && (
+        <audio
+          ref={audioRef}
+          src={session.song.previewUrl}
+          muted={isMuted}
+          loop
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 30)}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        />
+      )}
+
+      {/* Draggable Floating Spinning Vinyl Disc Widget (appears on every non-Studio route while a song is loaded!) */}
+      {showFloatingWidget && session && (
+        <div
+          ref={floatingWidgetRef}
+          className={cn(
+            "fixed z-[45] flex items-center select-none",
+            showFloatingVideoSlot
+              ? "flex-col sm:flex-row gap-2.5 p-2 rounded-3xl liquid-glass border shadow-[0_20px_60px_rgba(0,0,0,0.68)]"
+              : "flex-col gap-1.5"
+          )}
+          style={{
+            left: floatingPos ? `${floatingPos.x}px` : undefined,
+            top: floatingPos ? `${floatingPos.y}px` : undefined,
+            right: floatingPos ? undefined : "20px",
+            bottom: floatingPos ? undefined : "88px",
+            borderColor: showFloatingVideoSlot ? `${palette.primary}45` : undefined,
+            touchAction: "none",
+          }}
+          aria-label="Floating now playing disc"
+        >
+          {/* Draggable Spinning Vinyl Disc Handle (Drag anywhere · Click to Play/Pause!) */}
+          <div className="flex flex-col items-center gap-1.5 shrink-0 px-0.5">
+            <button
+              type="button"
+              onPointerDown={handleDiscPointerDown}
+              onPointerMove={handleDiscPointerMove}
+              onPointerUp={handleDiscPointerUp}
+              onPointerCancel={handleDiscPointerUp}
+              title="Drag anywhere · Click to play / pause"
+              aria-label={
+                isPlaying
+                  ? `Pause ${session.song.title} (drag to move)`
+                  : `Play ${session.song.title} (drag to move)`
+              }
+              className="group relative h-[72px] w-[72px] rounded-full cursor-grab active:cursor-grabbing focus:outline-none touch-none"
+              style={{
+                boxShadow: `0 0 0 2px ${palette.primary}90, 0 0 26px ${palette.primary}40`,
+              }}
+            >
+              {/* Spinning Vinyl Disc */}
+              <div
+                className="relative h-full w-full rounded-full overflow-hidden vinyl-spin bg-[#0B0718]"
+                style={{
+                  animationPlayState: isPlaying ? "running" : "paused",
+                }}
+              >
+                {session.song.artworkUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={session.song.artworkUrl}
+                    alt={session.song.title}
+                    draggable={false}
+                    className="h-full w-full object-cover pointer-events-none"
+                  />
+                ) : (
+                  <div
+                    className="h-full w-full pointer-events-none"
+                    style={{
+                      background: `conic-gradient(from 0deg, ${palette.primary}, ${palette.secondary}, ${palette.accent}, ${palette.primary})`,
+                    }}
+                  />
+                )}
+                {/* Subtle vinyl grooves & center spindle */}
+                <div className="absolute inset-0 rounded-full ring-1 ring-inset ring-white/25 bg-[radial-gradient(circle_at_center,rgba(6,4,13,0.9)_0_15%,transparent_16%_38%,rgba(255,255,255,0.1)_39%_40%,transparent_41%_65%,rgba(255,255,255,0.08)_66%_67%,transparent_68%)] pointer-events-none" />
+                <div
+                  className="absolute left-1/2 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#06040D] pointer-events-none"
+                  style={{ backgroundColor: palette.primary }}
+                />
+              </div>
+
+              {/* Hover Play / Pause badge */}
+              <div className="pointer-events-none absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                {isPlaying ? (
+                  <Pause className="h-5 w-5 fill-current" />
+                ) : (
+                  <Play className="h-5 w-5 fill-current ml-0.5" />
+                )}
+              </div>
+            </button>
+
+            <span className="max-w-[82px] truncate font-mono text-[9.5px] font-bold text-white/90 text-center">
+              {session.song.title}
+            </span>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => router.push("/")}
+                title="Open in Studio"
+                aria-label="Open current song in Studio"
+                className="h-6 px-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 font-mono text-[9px] font-bold text-white inline-flex items-center gap-0.5 cursor-pointer"
+              >
+                Studio
+                <ArrowUpRight className="h-2.5 w-2.5" />
+              </button>
+              <button
+                type="button"
+                onClick={clearSession}
+                title="Stop and close player"
+                aria-label="Stop and close floating player"
+                className="h-6 w-6 rounded-full bg-white/10 hover:bg-[#FF2E93]/70 border border-white/15 text-white inline-flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Compliant Visible YouTube Mini-Player Slot (>= 200x200px, unobstructed) */}
+          {showFloatingVideoSlot && (
+            <div
+              ref={floatingPlayerSlotRef}
+              className="relative w-[216px] h-[200px] min-h-[200px] min-w-[200px] rounded-2xl overflow-hidden border bg-black shrink-0"
+              style={{ borderColor: `${palette.primary}38` }}
+            >
+              {ytError && (
+                <YouTubeWatchFallback
+                  title={activeVideoMetadata?.title || session.song.title}
+                  channelName={activeVideoMetadata?.channelName || session.song.artist}
+                  thumbnailUrl={activeVideoMetadata?.thumbnailUrl || session.song.artworkUrl}
+                  watchUrl={ytError.watchUrl}
+                  message={ytError.message}
+                  accentColor={palette.primary}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SINGLE PERSISTENT YOUTUBE IFRAME PLAYER (Never unmounts across pages, never reparents, zero duplicate audio!) */}
+      {useFullYouTube && session?.youtubeVideoId && (
+        <div
+          ref={persistentPlayerFrameRef}
+          className={cn(
+            "fixed overflow-hidden bg-black border shadow-xl min-h-[200px] min-w-[200px]",
+            isLayoutTransitioning && !isDraggingFloating
+              ? "transition-[top,left,width,height,border-radius] duration-300 ease-out motion-reduce:transition-none"
+              : "transition-none"
+          )}
+          style={{
+            borderColor: `${palette.primary}40`,
+            zIndex: !isOnStudio ? 46 : karaokeOpen ? 51 : 35,
+            left: 0,
+            top: 0,
+            width: 356,
+            height: 200,
+            borderRadius: "16px",
+          }}
+        >
+          <YouTubeAudioEngine
+            videoId={session.youtubeVideoId}
+            fallbackVideoIds={session.youtubeFallbackIds}
+            isMuted={isMuted}
+            volume={volume}
+            autoPlay
+            className="h-full w-full"
+            ariaLabel={`${activeVideoMetadata?.title || session.song.title} — Official YouTube Player`}
+            onReady={(ctrl, dur) => {
+              ytControllerRef.current = ctrl;
+              if (dur > 0) setDuration(dur);
+              const resume = savedYtResumeRef.current;
+              if (resume && resume.videoId === (activeYtVideoId || session.youtubeVideoId)) {
+                savedYtResumeRef.current = null;
+                if (resume.timeSec > 0.5) {
+                  ctrl.seekTo(resume.timeSec);
+                  setCurrentTime(resume.timeSec);
+                }
+                if (!resume.wasPlaying) {
+                  ctrl.pause();
+                  setIsPlaying(false);
+                }
+              }
+            }}
+            onPlayStateChange={(playing) => {
+              setIsPlaying(playing);
+              if (playing) setAutoplayBlocked(false);
+            }}
+            onBufferingChange={(buffering) => setIsBuffering(buffering)}
+            onTimeUpdate={(t, d) => {
+              setCurrentTime(t);
+              if (d > 0) setDuration(d);
+            }}
+            onActiveVideoChange={(vid) => setActiveYtVideoId(vid)}
+            onVideoError={(err) => {
+              setYtError(err);
+              showToast(err.message);
+            }}
+            onErrorFallback={() => {
+              setYtFailed(true);
+              setIsPlaying(false);
+              setIsBuffering(false);
+              ytControllerRef.current = null;
+              if (session.song.previewUrl) {
+                setTimeout(() => {
+                  const el = audioRef.current;
+                  if (!el) return;
+                  el.volume = Math.max(0, Math.min(1, volume / 100));
+                  el.play().catch(() => setAutoplayBlocked(true));
+                }, 120);
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* SUBTLE GLOBAL CONTEXTUAL TOAST */}
+      {toastMsg && (
+        <div
+          role="status"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] rounded-full bg-[#06040D]/90 border border-[#C8FF00]/55 px-4 py-2 font-mono text-xs text-[#C8FF00] shadow-2xl animate-fade-in"
+        >
+          {toastMsg}
+        </div>
+      )}
+    </GlobalPlayerContext.Provider>
+  );
+}

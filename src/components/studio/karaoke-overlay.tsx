@@ -1,0 +1,667 @@
+"use client";
+
+import * as React from "react";
+import {
+  ChevronDown,
+  ExternalLink,
+  Loader2,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import type { SyncedBarItem } from "@/app/api/songs/load/route";
+import type { AlbumVibePalette } from "@/lib/vibe/color-extractor";
+import type { YouTubeVideoMetadata } from "@/types/analysis";
+import {
+  YouTubeWatchFallback,
+  type YouTubePlayerErrorInfo,
+} from "@/components/studio/youtube-audio-engine";
+import { cn, formatSeconds } from "@/lib/utils";
+
+export type KaraokeViewMode = "lyrics" | "video-lyrics" | "video";
+
+interface KaraokeOverlayProps {
+  open: boolean;
+  songTitle: string;
+  artist: string;
+  artworkUrl?: string | null;
+  bars: SyncedBarItem[];
+  activeBarNumber: number;
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  isBuffering?: boolean;
+  isMuted: boolean;
+  volume: number;
+  offsetSec: number;
+  palette: AlbumVibePalette;
+  viewMode: KaraokeViewMode;
+  hasYouTubeVideo: boolean;
+  isYouTubeSource: boolean;
+  canUseLyricsOnly: boolean;
+  videoMetadata?: YouTubeVideoMetadata | null;
+  videoError?: YouTubePlayerErrorInfo | null;
+  videoSlotRef: React.RefObject<HTMLDivElement | null>;
+  onChangeViewMode: (mode: KaraokeViewMode) => void;
+  onTogglePlay: () => void;
+  onSeekToSeconds: (seconds: number) => void;
+  onToggleMute: () => void;
+  onChangeVolume: (volume: number) => void;
+  onAdjustOffset: (delta: number) => void;
+  onSeekToBar: (barNumber: number) => void;
+  onSelectBarAndExit: (barNumber: number) => void;
+  onClose: () => void;
+}
+
+/**
+ * Estimates word-by-word highlight progress inside a single LRC bar
+ * weighted by word length so words glow kinetically as the rapper delivers them.
+ */
+function computeWordProgress(
+  text: string,
+  lineProgress: number
+): { word: string; state: "sung" | "active" | "upcoming" }[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const weights = words.map((w) => Math.max(2, w.length));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+  let cumulative = 0;
+  return words.map((word, idx) => {
+    const startFrac = cumulative / totalWeight;
+    cumulative += weights[idx];
+    const endFrac = cumulative / totalWeight;
+
+    if (lineProgress >= endFrac) return { word, state: "sung" };
+    if (lineProgress >= startFrac) return { word, state: "active" };
+    return { word, state: "upcoming" };
+  });
+}
+
+function formatVideoTypeLabel(type?: YouTubeVideoMetadata["videoType"]): string {
+  switch (type) {
+    case "official_music_video":
+      return "Official Music Video";
+    case "official_lyric_video":
+      return "Official Lyric Video";
+    case "official_audio":
+      return "Official Audio";
+    default:
+      return "YouTube";
+  }
+}
+
+export function KaraokeOverlay({
+  open,
+  songTitle,
+  artist,
+  artworkUrl,
+  bars,
+  activeBarNumber,
+  currentTime,
+  duration,
+  isPlaying,
+  isBuffering = false,
+  isMuted,
+  volume,
+  offsetSec,
+  palette,
+  viewMode,
+  hasYouTubeVideo,
+  isYouTubeSource,
+  canUseLyricsOnly,
+  videoMetadata,
+  videoError,
+  videoSlotRef,
+  onChangeViewMode,
+  onTogglePlay,
+  onSeekToSeconds,
+  onToggleMute,
+  onChangeVolume,
+  onAdjustOffset,
+  onSeekToBar,
+  onSelectBarAndExit,
+  onClose,
+}: KaraokeOverlayProps) {
+  const touchStartYRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const hasLyrics = bars.length > 0;
+  if (!open || (!hasLyrics && !hasYouTubeVideo)) return null;
+
+  const activeIdx = hasLyrics
+    ? Math.max(
+        0,
+        bars.findIndex((b) => b.barNumber === activeBarNumber)
+      )
+    : 0;
+  const currentBar = hasLyrics ? bars[activeIdx] : null;
+  const prevBar = hasLyrics && activeIdx > 0 ? bars[activeIdx - 1] : null;
+  const nextBar = hasLyrics && activeIdx < bars.length - 1 ? bars[activeIdx + 1] : null;
+  const nextBar2 = hasLyrics && activeIdx < bars.length - 2 ? bars[activeIdx + 2] : null;
+
+  // Estimate progress inside the current line (0..1); stay dimmed during instrumental intro
+  let lineProgress = 0.5;
+  if (currentBar && currentBar.startTimeSec !== null) {
+    const start = currentBar.startTimeSec;
+    const end =
+      currentBar.endTimeSec && currentBar.endTimeSec > start
+        ? currentBar.endTimeSec
+        : start + 3.2;
+    const adjustedTime = currentTime + offsetSec;
+    lineProgress =
+      adjustedTime < start - 0.1
+        ? -0.01
+        : Math.max(0, Math.min(1, (adjustedTime - start) / Math.max(0.4, end - start)));
+  }
+
+  const wordStates = currentBar ? computeWordProgress(currentBar.text, lineProgress) : [];
+  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const isSplitMode = hasLyrics && viewMode === "video-lyrics";
+  const isVideoOnlyMode = viewMode === "video" || !hasLyrics;
+  const showVideoSlot = isSplitMode || isVideoOnlyMode;
+
+  const handleLyricTap = (barNumber: number) => {
+    if (isSplitMode && hasYouTubeVideo) {
+      onSeekToBar(barNumber);
+      return;
+    }
+    onSelectBarAndExit(barNumber);
+  };
+
+  const modes: Array<{
+    id: KaraokeViewMode;
+    label: string;
+    shortLabel: string;
+    disabled: boolean;
+    disabledReason?: string;
+  }> = [
+    {
+      id: "lyrics",
+      label: "Lyrics",
+      shortLabel: "Lyrics",
+      disabled: !hasLyrics || !canUseLyricsOnly,
+      disabledReason: !hasLyrics
+        ? "No lyrics are indexed for this track yet — click Exit to paste lyrics."
+        : undefined,
+    },
+    {
+      id: "video-lyrics",
+      label: "Video + Lyrics",
+      shortLabel: "Split",
+      disabled: !hasYouTubeVideo || !hasLyrics,
+      disabledReason: !hasYouTubeVideo
+        ? "No YouTube video is available for this track."
+        : "No lyrics are indexed for this track yet — click Exit to paste lyrics.",
+    },
+    {
+      id: "video",
+      label: "Video",
+      shortLabel: "Video",
+      disabled: !hasYouTubeVideo,
+      disabledReason: "No YouTube video is available for this track.",
+    },
+  ];
+
+  const subtitleLabel =
+    isSplitMode && hasYouTubeVideo
+      ? "KARAOKE LIVE · TAP ANY LINE TO SEEK"
+      : isVideoOnlyMode
+      ? hasLyrics
+        ? "MUSIC VIDEO · SYNCED KARAOKE"
+        : "MUSIC VIDEO · NO LYRICS INDEXED"
+      : "KARAOKE LIVE · TAP ANY LINE TO DECODE";
+
+  const videoCaptionMeta = (
+    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-white/60">
+      <div className="flex min-w-0 items-center gap-2">
+        {isBuffering && (
+          <span
+            className="inline-flex items-center gap-1 shrink-0"
+            style={{ color: palette.primary }}
+          >
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Buffering
+          </span>
+        )}
+        <span className="truncate">
+          {videoMetadata?.channelName || artist}
+          {videoMetadata?.videoType ? ` · ${formatVideoTypeLabel(videoMetadata.videoType)}` : ""}
+        </span>
+      </div>
+      {(videoMetadata?.watchUrl || videoError?.watchUrl) && (
+        <a
+          href={videoError?.watchUrl || videoMetadata?.watchUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-white/70 hover:text-white transition-colors shrink-0"
+        >
+          YouTube
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      )}
+    </div>
+  );
+
+  const lyricsBlock = currentBar ? (
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center text-center w-full",
+        isSplitMode
+          ? "space-y-3.5 sm:space-y-5 lg:space-y-6 px-1 sm:px-3"
+          : "space-y-6 sm:space-y-8 max-w-5xl mx-auto px-6 sm:px-12"
+      )}
+    >
+      {/* Previous faded line */}
+      {prevBar && (
+        <button
+          type="button"
+          onClick={() => handleLyricTap(prevBar.barNumber)}
+          className={cn(
+            "font-bold text-white/30 hover:text-white/60 transition-colors cursor-pointer",
+            isSplitMode
+              ? "text-sm sm:text-lg lg:text-xl max-w-2xl"
+              : "text-lg sm:text-2xl max-w-3xl"
+          )}
+        >
+          {prevBar.text}
+        </button>
+      )}
+
+      {/* Current word-by-word highlighted line */}
+      <button
+        type="button"
+        onClick={() => handleLyricTap(currentBar.barNumber)}
+        title={isSplitMode && hasYouTubeVideo ? "Tap to seek to this bar" : "Tap to decode this bar"}
+        className="cursor-pointer focus:outline-none group max-w-full"
+      >
+        <p
+          className={cn(
+            "font-[family-name:var(--font-display)] font-extrabold leading-[1.16] tracking-[-0.03em] flex flex-wrap justify-center gap-y-1.5 break-words",
+            isSplitMode
+              ? "text-2xl sm:text-3xl lg:text-[32px] xl:text-[40px] gap-x-2.5 sm:gap-x-3"
+              : "text-3xl sm:text-5xl lg:text-6xl gap-x-3"
+          )}
+        >
+          {wordStates.map((w, i) => (
+            <span
+              key={`${currentBar.barNumber}-${i}`}
+              className={cn(
+                "transition-all duration-150 inline-block motion-reduce:transition-none",
+                w.state === "active" && "scale-[1.06] motion-reduce:scale-100"
+              )}
+              style={{
+                color:
+                  w.state === "active"
+                    ? palette.primary
+                    : w.state === "sung"
+                    ? "#FFFFFF"
+                    : "rgba(255,255,255,0.42)",
+                textShadow:
+                  w.state === "active" ? `0 0 28px ${palette.primary}90` : "none",
+              }}
+            >
+              {w.word}
+            </span>
+          ))}
+        </p>
+      </button>
+
+      {/* Upcoming lines */}
+      {nextBar && (
+        <button
+          type="button"
+          onClick={() => handleLyricTap(nextBar.barNumber)}
+          className={cn(
+            "font-bold text-white/45 hover:text-white/80 transition-colors cursor-pointer",
+            isSplitMode
+              ? "text-base sm:text-xl lg:text-2xl max-w-2xl"
+              : "text-xl sm:text-3xl max-w-3xl"
+          )}
+        >
+          {nextBar.text}
+        </button>
+      )}
+      {nextBar2 && (
+        <button
+          type="button"
+          onClick={() => handleLyricTap(nextBar2.barNumber)}
+          className={cn(
+            "font-semibold text-white/22 hover:text-white/55 transition-colors cursor-pointer",
+            isSplitMode
+              ? "text-xs sm:text-base lg:text-lg max-w-xl"
+              : "text-base sm:text-xl max-w-2xl"
+          )}
+        >
+          {nextBar2.text}
+        </button>
+      )}
+
+      {isSplitMode && hasYouTubeVideo && (
+        <button
+          type="button"
+          onClick={() => onSelectBarAndExit(currentBar.barNumber)}
+          className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-white/70 hover:text-white transition-colors cursor-pointer"
+        >
+          <Sparkles className="h-3 w-3" style={{ color: palette.primary }} />
+          Decode Bar
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden animate-fade-in"
+      style={{ backgroundColor: palette.bgTint, isolation: "isolate" }}
+      onTouchStart={(e) => {
+        touchStartYRef.current = e.touches[0]?.clientY ?? null;
+      }}
+      onTouchEnd={(e) => {
+        const startY = touchStartYRef.current;
+        const endY = e.changedTouches[0]?.clientY ?? null;
+        if (
+          startY !== null &&
+          endY !== null &&
+          endY - startY > 90 &&
+          !showVideoSlot
+        ) {
+          onClose();
+        }
+        touchStartYRef.current = null;
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Fullscreen Karaoke Mode"
+    >
+      {/* Beat-pulsing ambient backdrop */}
+      {artworkUrl && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "absolute inset-0 scale-125 bg-cover bg-center blur-3xl saturate-[1.9] opacity-42 transition-transform duration-500 motion-reduce:transition-none",
+            isPlaying && "animate-pulse motion-reduce:animate-none"
+          )}
+          style={{ backgroundImage: `url(${artworkUrl})` }}
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0"
+        style={{
+          background: `radial-gradient(620px circle at 50% 45%, ${palette.primary}28, transparent 60%), linear-gradient(180deg, rgba(6,4,13,0.72) 0%, rgba(6,4,13,0.58) 50%, rgba(6,4,13,0.92) 100%)`,
+        }}
+      />
+
+      {/* Top minimal karaoke strip */}
+      <div
+        className="relative z-[52] flex flex-wrap items-center justify-between gap-2.5 sm:gap-4"
+        style={{
+          paddingTop: "max(1rem, env(safe-area-inset-top))",
+          paddingLeft: "max(1rem, env(safe-area-inset-left))",
+          paddingRight: "max(1rem, env(safe-area-inset-right))",
+        }}
+      >
+        <div className="min-w-0 flex-1 sm:pl-3">
+          <div
+            className="font-mono text-[10px] uppercase tracking-[0.2em] truncate"
+            style={{ color: palette.primary }}
+          >
+            {subtitleLabel}
+          </div>
+          <div className="font-[family-name:var(--font-display)] text-base sm:text-xl font-extrabold text-white truncate">
+            {songTitle} <span className="text-white/55 font-normal">· {artist}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 sm:pr-3">
+          {/* Compact Viewing-Mode Selector immediately before Exit */}
+          <div
+            role="group"
+            aria-label="Karaoke viewing mode"
+            className="inline-flex items-center gap-0.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 p-1"
+          >
+            {modes.map((m) => {
+              const active = viewMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={m.disabled}
+                  aria-pressed={active}
+                  aria-label={m.label}
+                  title={m.disabled ? m.disabledReason : m.label}
+                  onClick={() => {
+                    if (!m.disabled) onChangeViewMode(m.id);
+                  }}
+                  className={cn(
+                    "h-8 rounded-full px-2.5 sm:px-3 font-mono text-[10px] sm:text-[11px] font-bold transition-all duration-200 whitespace-nowrap motion-reduce:transition-none",
+                    m.disabled
+                      ? "text-white/30 cursor-not-allowed"
+                      : active
+                      ? "text-[#06040D] cursor-pointer"
+                      : "text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
+                  )}
+                  style={
+                    active && !m.disabled
+                      ? {
+                          backgroundColor: palette.primary,
+                          boxShadow: `0 0 18px ${palette.primary}45`,
+                        }
+                      : undefined
+                  }
+                >
+                  <span className="hidden sm:inline">{m.label}</span>
+                  <span className="sm:hidden">{m.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Exit Karaoke Mode"
+            className="h-10 px-3 sm:px-3.5 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md text-xs font-mono text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <ChevronDown className="h-4 w-4" />
+            <span className="hidden sm:inline">Exit (F)</span>
+            <span className="sm:hidden">Exit</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Center Stage: Lyrics | Video + Lyrics (45/55) | Video */}
+      <div
+        className="relative z-10 flex-1 min-h-0 flex items-center justify-center overflow-y-auto overflow-x-hidden py-3 sm:py-4"
+        style={{
+          paddingLeft: "max(1rem, env(safe-area-inset-left))",
+          paddingRight: "max(1rem, env(safe-area-inset-right))",
+        }}
+      >
+        {isVideoOnlyMode ? (
+          <div className="w-full max-w-[1280px] mx-auto flex flex-col justify-center px-0 sm:px-4 transition-all duration-300 ease-out motion-reduce:transition-none">
+            <div
+              ref={videoSlotRef}
+              className="relative w-full aspect-video max-h-[74vh] min-h-[200px] min-w-[200px] mx-auto rounded-2xl sm:rounded-3xl overflow-hidden border bg-black/80 shadow-[0_24px_80px_rgba(0,0,0,0.65)] transition-all duration-300 ease-out motion-reduce:transition-none"
+              style={{ borderColor: `${palette.primary}40` }}
+            >
+              {videoError && (
+                <YouTubeWatchFallback
+                  title={videoMetadata?.title || songTitle}
+                  channelName={videoMetadata?.channelName || artist}
+                  thumbnailUrl={videoMetadata?.thumbnailUrl || artworkUrl}
+                  watchUrl={videoError.watchUrl}
+                  message={videoError.message}
+                  accentColor={palette.primary}
+                />
+              )}
+            </div>
+            {videoCaptionMeta}
+          </div>
+        ) : isSplitMode ? (
+          <div className="w-full max-w-[1720px] mx-auto grid grid-cols-1 lg:grid-cols-[minmax(200px,56fr)_minmax(0,44fr)] gap-5 lg:gap-7 xl:gap-8 items-center px-0 sm:px-4 lg:px-6 my-auto transition-all duration-300 ease-out motion-reduce:transition-none">
+            <div className="w-full min-w-0 flex flex-col justify-center">
+              <div
+                ref={videoSlotRef}
+                className="relative w-full aspect-video max-h-[70vh] min-h-[200px] min-w-[200px] rounded-2xl sm:rounded-3xl overflow-hidden border bg-black/80 shadow-[0_20px_64px_rgba(0,0,0,0.6)] transition-all duration-300 ease-out motion-reduce:transition-none"
+                style={{ borderColor: `${palette.primary}40` }}
+              >
+                {videoError && (
+                  <YouTubeWatchFallback
+                    title={videoMetadata?.title || songTitle}
+                    channelName={videoMetadata?.channelName || artist}
+                    thumbnailUrl={videoMetadata?.thumbnailUrl || artworkUrl}
+                    watchUrl={videoError.watchUrl}
+                    message={videoError.message}
+                    accentColor={palette.primary}
+                  />
+                )}
+              </div>
+              {videoCaptionMeta}
+            </div>
+
+            <div className="w-full min-w-0 flex items-center justify-center py-1 lg:py-0">
+              {lyricsBlock}
+            </div>
+          </div>
+        ) : (
+          <div className="w-full flex flex-col items-center justify-center gap-4">
+            {lyricsBlock}
+            {hasYouTubeVideo && !isYouTubeSource && (
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 text-center px-4">
+                Video paused in Lyrics mode · Switch to Video + Lyrics to resume
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom minimalist transport + offset pill */}
+      <div
+        className="relative z-[52] flex flex-wrap items-center justify-center gap-2.5 sm:gap-4"
+        style={{
+          paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))",
+          paddingLeft: "max(1rem, env(safe-area-inset-left))",
+          paddingRight: "max(1rem, env(safe-area-inset-right))",
+        }}
+      >
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          className="h-11 sm:h-12 px-6 sm:px-7 rounded-full font-extrabold text-sm text-[#06040D] inline-flex items-center gap-2 cursor-pointer transition-transform active:scale-95"
+          style={{
+            backgroundColor: palette.primary,
+            boxShadow: `0 0 32px ${palette.primary}55`,
+          }}
+        >
+          {isPlaying ? (
+            <Pause className="h-4 w-4 fill-current" />
+          ) : (
+            <Play className="h-4 w-4 fill-current ml-0.5" />
+          )}
+          {isPlaying ? "Pause" : "Play"}
+        </button>
+
+        <div className="flex items-center gap-2.5">
+          <div
+            onClick={(e) => {
+              if (!duration) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              onSeekToSeconds(ratio * duration);
+            }}
+            role="slider"
+            aria-label="Seek playback"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(currentTime)}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight") onSeekToSeconds(Math.min(duration, currentTime + 5));
+              else if (e.key === "ArrowLeft") onSeekToSeconds(Math.max(0, currentTime - 5));
+            }}
+            className="hidden sm:block w-24 md:w-32 h-1.5 rounded-full bg-white/15 overflow-hidden cursor-pointer"
+          >
+            <div
+              className="h-full rounded-full transition-all duration-150 motion-reduce:transition-none"
+              style={{
+                width: `${progressPct}%`,
+                background: `linear-gradient(90deg, ${palette.primary}, ${palette.accent})`,
+              }}
+            />
+          </div>
+          <span className="font-mono text-xs text-white/75 tabular-nums">
+            {formatSeconds(currentTime)} / {formatSeconds(duration)}
+          </span>
+        </div>
+
+        {/* Compact Mute + Volume control */}
+        {(isYouTubeSource || hasYouTubeVideo || duration > 0) && (
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 px-2 py-1">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={isMuted ? "Unmute" : "Mute"}
+              className="h-6 w-6 rounded-full hover:bg-white/15 inline-flex items-center justify-center text-white cursor-pointer"
+            >
+              {isMuted || volume === 0 ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={isMuted ? 0 : volume}
+              onChange={(e) => onChangeVolume(Number(e.target.value))}
+              aria-label="Volume"
+              className="hidden sm:block w-14 h-1 cursor-pointer accent-[#C8FF00]"
+              style={{ accentColor: palette.primary }}
+            />
+          </div>
+        )}
+
+        {/* Sync Offset control (+/- 0.5s) — shown when lyrics exist */}
+        {hasLyrics && (
+          <div className="inline-flex items-center gap-1 rounded-full bg-white/10 backdrop-blur-md border border-white/15 px-2 py-1 font-mono text-[11px] text-white">
+            <button
+              type="button"
+              onClick={() => onAdjustOffset(-0.5)}
+              aria-label="Delay lyrics by 0.5 seconds"
+              className="h-6 w-6 rounded-full hover:bg-white/15 inline-flex items-center justify-center cursor-pointer"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <span className="px-1.5 tabular-nums">
+              Sync {offsetSec >= 0 ? `+${offsetSec.toFixed(1)}s` : `${offsetSec.toFixed(1)}s`}
+            </span>
+            <button
+              type="button"
+              onClick={() => onAdjustOffset(0.5)}
+              aria-label="Advance lyrics by 0.5 seconds"
+              className="h-6 w-6 rounded-full hover:bg-white/15 inline-flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
