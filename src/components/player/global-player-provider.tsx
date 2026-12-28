@@ -718,7 +718,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   );
 
   // Restore last active song/view/timestamp across full page reloads (never jumps back to Home until user wants it!)
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (snapshotHydratedRef.current) return;
     snapshotHydratedRef.current = true;
     if (typeof window === "undefined") return;
@@ -751,7 +751,6 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     restoredFromSnapshotRef.current = true;
     restoredSongRef.current = snap.session.song;
     setSession(snap.session);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Keep latest snapshot ref fresh for synchronous save on reload/unload

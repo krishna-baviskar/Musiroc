@@ -287,7 +287,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
   const [searchError, setSearchError] = React.useState("");
 
   // Active song UI state
-  const [loadingSongTitle, setLoadingSongTitle] = React.useState<string | null>(null);
+  const [loadingSongTitle, setLoadingSongTitle] = React.useState<string | null>(initialQuery || null);
   const [stageMode, setStageMode] = React.useState<"decode" | "rhymes" | "flow">("decode");
   const [detailTab, setDetailTab] = React.useState<"info" | "breakdown" | "flow">("info");
   const [songInfo, setSongInfo] = React.useState<SongInfoResponse | null>(null);
@@ -826,6 +826,9 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
   // Quick-launch helper
   const launchByQuery = React.useCallback(
     async (dropQuery: string, fallbackTitle?: string, fallbackArtist?: string) => {
+      pendingSong.current?.abort();
+      const request = new AbortController();
+      pendingSong.current = request;
       setLoadingSongTitle(
         fallbackTitle ? `${fallbackTitle}${fallbackArtist ? ` — ${fallbackArtist}` : ""}` : dropQuery
       );
@@ -833,10 +836,12 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
       try {
         const res = await fetch("/api/songs/search", {
           method: "POST",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query: dropQuery }),
         });
         const data = await res.json();
+        if (request.signal.aborted) return;
         const first: PlayableSongResult | undefined = data.songs?.[0];
         if (first) {
           await openSong(first);
@@ -859,9 +864,11 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
             window.history.replaceState(null, "", "/");
           }
         } else {
+          setSearchError("No matching track found. Try another title or artist.");
           setLoadingSongTitle(null);
         }
       } catch {
+        if (request.signal.aborted) return;
         setSearchError("Could not reach song catalog right now.");
         setLoadingSongTitle(null);
       }
@@ -871,6 +878,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
 
   const goHome = React.useCallback(() => {
     pendingSong.current?.abort();
+    setLoadingSongTitle(null);
     prevInitialQueryRef.current = undefined;
     clearSession();
     setQuery("");
@@ -887,12 +895,13 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
   }, [clearSession]);
 
   // Auto-open track if navigated via `?q=...` — and reset to Home when `?q` clears!
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const prev = prevInitialQueryRef.current;
     prevInitialQueryRef.current = initialQuery;
     if (!initialQuery) {
       if (prev) {
         pendingSong.current?.abort();
+        setLoadingSongTitle(null);
         clearSession();
         setQuery("");
         setSearchResults([]);
@@ -1663,13 +1672,13 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
 
       {/* SKELETON LOADING OVERLAY WHEN SWITCHING TRACKS (No blank screen!) */}
       {loadingSongTitle && (
-        <div className="fixed inset-0 z-[60] bg-[#06040D]/82 backdrop-blur-xl flex flex-col items-center justify-center gap-5 px-6 text-center animate-fade-in">
+        <div role="status" className="fixed inset-0 z-[60] bg-[#06040D] text-white flex flex-col items-center justify-center gap-5 px-6 text-center">
           <div className="h-16 w-16 rounded-full bg-[#C8FF00]/15 border border-[#C8FF00]/50 flex items-center justify-center acid-shadow">
             <Disc3 className="h-8 w-8 text-[#C8FF00] vinyl-spin" />
           </div>
           <div className="space-y-2 w-full max-w-sm">
             <div className="font-mono text-[9.5px] sm:text-[10.5px] uppercase tracking-[0.16em] text-[#C8FF00]">
-              Loading Full Track + Synced LRC
+              Loading song
             </div>
             <div className="font-[family-name:var(--font-display)] text-sm sm:text-base font-bold leading-snug text-white line-clamp-2">
               {loadingSongTitle}
@@ -1682,7 +1691,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
       {/* =================================================================== */}
       {/* STATE 1: LUSION-INSPIRED ANIMATED MUSIROC LANDING PAGE              */}
       {/* =================================================================== */}
-      {!session && (
+      {!session && !loadingSongTitle && (
         <MusirocLanding
           query={query}
           setQuery={setQuery}
@@ -2957,7 +2966,13 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           onTogglePlay={togglePlayPause}
           onPlayNext={() => void playNextRelated()}
           onToggleAutoplay={toggleAutoplay}
-          onSeekToSeconds={seekToSeconds}
+          barAtTime={seconds => findBarForTime(session, seconds + previewOffsetSec + offsetSec, duration) ?? 1}
+          onSeekToSeconds={seconds => {
+            manualTapLockUntilRef.current = 0;
+            setAutoSync(true);
+            setActiveBarNumber(findBarForTime(session, seconds + previewOffsetSec + offsetSec, duration) ?? 1);
+            seekToSeconds(seconds);
+          }}
           onToggleMute={() => setIsMuted((m) => !m)}
           onChangeVolume={handleChangeVolume}
           onAdjustOffset={adjustOffset}

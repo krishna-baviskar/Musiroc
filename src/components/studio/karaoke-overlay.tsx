@@ -59,6 +59,7 @@ interface KaraokeOverlayProps {
   onPlayNext?: () => void;
   onToggleAutoplay?: () => void;
   onSeekToSeconds: (seconds: number) => void;
+  barAtTime: (seconds: number) => number;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
   onAdjustOffset: (delta: number) => void;
@@ -136,6 +137,7 @@ export function KaraokeOverlay({
   onPlayNext,
   onToggleAutoplay,
   onSeekToSeconds,
+  barAtTime,
   onToggleMute,
   onChangeVolume,
   onAdjustOffset,
@@ -154,13 +156,17 @@ export function KaraokeOverlay({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  const [scrubTime, setScrubTime] = React.useState<number | null>(null);
+  const dragging = React.useRef(false);
   const hasLyrics = bars.length > 0;
   if (!open) return null;
 
+  const displayTime = Math.min(duration, Math.max(0, scrubTime ?? currentTime));
+  const displayBar = scrubTime === null ? activeBarNumber : barAtTime(displayTime);
   const activeIdx = hasLyrics
     ? Math.max(
       0,
-      bars.findIndex((b) => b.barNumber === activeBarNumber)
+      bars.findIndex((b) => b.barNumber === displayBar)
     )
     : 0;
   const currentBar = hasLyrics ? bars[activeIdx] : null;
@@ -176,7 +182,7 @@ export function KaraokeOverlay({
       currentBar.endTimeSec && currentBar.endTimeSec > start
         ? currentBar.endTimeSec
         : start + 3.2;
-    const adjustedTime = currentTime + offsetSec;
+    const adjustedTime = displayTime + offsetSec;
     lineProgress =
       adjustedTime < start - 0.1
         ? -0.01
@@ -184,7 +190,6 @@ export function KaraokeOverlay({
   }
 
   const wordStates = currentBar ? computeWordProgress(currentBar.text, lineProgress) : [];
-  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const isSplitMode = hasLyrics && viewMode === "video-lyrics";
   const isVideoOnlyMode = viewMode === "video" && hasYouTubeVideo;
   const showVideoSlot = isSplitMode || isVideoOnlyMode;
@@ -656,36 +661,50 @@ export function KaraokeOverlay({
 
         {songMenu}
 
-        <div className="flex items-center gap-2.5">
-          <div
-            onClick={(e) => {
-              if (!duration) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              onSeekToSeconds(ratio * duration);
-            }}
-            role="slider"
+        <div
+          className="order-first flex basis-full items-center gap-3 sm:order-none sm:basis-auto"
+          onTouchStart={e => e.stopPropagation()}
+          onTouchEnd={e => e.stopPropagation()}
+        >
+          <input
+            type="range"
             aria-label="Seek playback"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(duration)}
-            aria-valuenow={Math.round(currentTime)}
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowRight") onSeekToSeconds(Math.min(duration, currentTime + 5));
-              else if (e.key === "ArrowLeft") onSeekToSeconds(Math.max(0, currentTime - 5));
+            aria-valuetext={`${formatSeconds(displayTime)} of ${formatSeconds(duration)}`}
+            min={0}
+            max={duration}
+            step="any"
+            disabled={duration <= 0}
+            value={displayTime}
+            className="h-11 min-w-0 flex-1 cursor-pointer touch-none sm:w-24 sm:flex-none md:w-32"
+            style={{ accentColor: palette.primary }}
+            onPointerDown={e => {
+              if (!e.isPrimary || e.button !== 0) return;
+              dragging.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
             }}
-            className="hidden sm:block w-24 md:w-32 h-1.5 rounded-full bg-white/15 overflow-hidden cursor-pointer"
-          >
-            <div
-              className="h-full rounded-full transition-all duration-150 motion-reduce:transition-none"
-              style={{
-                width: `${progressPct}%`,
-                background: `linear-gradient(90deg, ${palette.primary}, ${palette.accent})`,
-              }}
-            />
-          </div>
-          <span className="font-mono text-xs text-white/75 tabular-nums">
-            {formatSeconds(currentTime)} / {formatSeconds(duration)}
+            onChange={e => {
+              const seconds = e.currentTarget.valueAsNumber;
+              if (dragging.current) setScrubTime(seconds);
+              else onSeekToSeconds(seconds);
+            }}
+            onPointerUp={e => {
+              if (!e.isPrimary || !dragging.current) return;
+              dragging.current = false;
+              onSeekToSeconds(e.currentTarget.valueAsNumber);
+              setScrubTime(null);
+            }}
+            onLostPointerCapture={() => {
+              dragging.current = false;
+              setScrubTime(null);
+            }}
+            onKeyDown={e => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault();
+              onSeekToSeconds(Math.max(0, Math.min(duration, displayTime + (e.key === "ArrowRight" ? 5 : -5))));
+            }}
+          />
+          <span className="whitespace-nowrap font-mono text-xs text-white/75 tabular-nums">
+            {formatSeconds(displayTime)} / {formatSeconds(duration)}
           </span>
         </div>
 
