@@ -1,5 +1,7 @@
 "use client";
 
+import { SongMenus } from "./song-menu";
+import { asTrack, nextSong, queueNext, readLibrary, saveLibrary, useLibrary, type Track, UP_NEXT } from "@/lib/storage/playlists";
 import { inferMood } from "@/lib/song-mood";
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -53,6 +55,28 @@ export interface LoadedSongSession {
     rhymeGroupCount: number;
     endRhymeScheme: string;
   } | null;
+}
+
+async function loadPlaylistTrack(song: Track): Promise<LoadedSongSession> {
+  const response = await fetch("/api/songs/load", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: song.title.slice(0, 200), artist: song.artist.slice(0, 200),
+      album: song.album?.slice(0, 200), durationMs: song.durationMs,
+      youtubeVideoId: song.youtubeVideoId,
+    }),
+  });
+  if (!response.ok) throw new Error("Track lookup failed");
+  const data = await response.json();
+  const youtubeVideoId = song.youtubeVideoId || data.youtubeVideoId || null;
+  if (!youtubeVideoId && !song.previewUrl) throw new Error("No playable source");
+  return {
+    ...data, song: { ...song, youtubeVideoId }, youtubeVideoId,
+    youtubeFallbackIds: data.youtubeFallbackIds ?? [],
+    youtubeFallbackVideos: data.youtubeFallbackVideos ?? [],
+    bars: data.bars ?? [], rhymeGroups: data.rhymeGroups ?? [],
+  };
 }
 
 interface FloatingPos {
@@ -236,6 +260,7 @@ interface GlobalPlayerContextValue {
   autoplayEnabled: boolean;
   toggleAutoplay: () => void;
   isLoadingNext: boolean;
+  playPlaylist: (id: string, index: number) => Promise<void>;
   playNextRelated: (overrideSeed?: { title: string; artist: string; genre?: string | null; videoId?: string | null }) => Promise<void>;
   isCurrentSongLiked: boolean;
   toggleLikeCurrentSong: () => void;
@@ -288,6 +313,19 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const [isCurrentSongLiked, setIsCurrentSongLiked] = React.useState(false);
   const [isLayoutTransitioning, setIsLayoutTransitioning] = React.useState(false);
   const [isDraggingFloating, setIsDraggingFloating] = React.useState(false);
+
+  const library = useLibrary();
+  const queued = nextSong(library);
+  const sessionRef = React.useRef(session);
+  sessionRef.current = session;
+  const prepared = React.useRef<{ song: Track; result: Promise<LoadedSongSession | null> } | null>(null);
+  React.useEffect(() => {
+    if (!queued) {
+      prepared.current = null;
+    } else if (prepared.current?.song !== queued) {
+      prepared.current = { song: queued, result: loadPlaylistTrack(queued).catch(() => null) };
+    }
+  }, [queued]);
 
   const autoplayEnabledRef = React.useRef(true);
   const isLoadingNextRef = React.useRef(false);
@@ -443,12 +481,50 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       setActiveYtVideoId(nextYtId);
       setIsPlaying(Boolean(nextYtId || loadedSession.song.previewUrl));
       setAutoplayBlocked(false);
-      setKaraokeViewMode(loadedSession.foundLyrics && loadedSession.bars.length ? "lyrics" : "video");
+      setKaraokeViewMode("lyrics");
       setSession(loadedSession);
       showToast(`Up Next · ${loadedSession.song.title} — ${loadedSession.song.artist}`);
     },
     [showToast]
   );
+
+  const playPlaylist = React.useCallback(async (id: string, index: number) => {
+    if (isLoadingNextRef.current) return;
+    const before = sessionRef.current;
+    const song = readLibrary().lists.find(p => p.id === id)?.songs[index];
+    if (!song) return;
+    isLoadingNextRef.current = true;
+    setIsLoadingNext(true);
+    try {
+      const ready = prepared.current?.song === song ? await prepared.current.result : null;
+      const loaded = ready ?? await loadPlaylistTrack(song);
+      if (sessionRef.current?.song.id !== before?.song.id) return;
+      const data = readLibrary();
+      if (data.lists.find(p => p.id === id)?.songs[index] !== song) {
+        showToast("Queue changed. Choose the next song again.");
+        return;
+      }
+      saveLibrary({ ...data, active: id, index });
+      prefetchedNextRef.current = null;
+      if (loaded.youtubeVideoId && loaded.youtubeVideoId === activeYtVideoId) {
+        ytControllerRef.current?.loadVideoById(loaded.youtubeVideoId);
+      }
+      applyLoadedSession(loaded);
+    } catch {
+      showToast("Could not start this song. Retry from Vault.");
+    } finally {
+      isLoadingNextRef.current = false;
+      setIsLoadingNext(false);
+    }
+  }, [activeYtVideoId, applyLoadedSession, showToast]);
+
+  const queueSong = React.useCallback((song: Track) => {
+    const current = sessionRef.current;
+    const now = current ? asTrack({ ...current.song, youtubeVideoId: activeYtVideoId || current.youtubeVideoId }) : null;
+    saveLibrary(queueNext(readLibrary(), now, song));
+    showToast("Saved to Up Next in Vault");
+    if (!current) void playPlaylist(UP_NEXT, 0);
+  }, [activeYtVideoId, playPlaylist, showToast]);
 
   const songMood = React.useMemo(() => session && inferMood(
     session.song.title,
@@ -458,7 +534,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   // Silently prefetch the next best related song & full lyrics in the background for instant <0.5s autoplay!
   React.useEffect(() => {
-    if (!session || session.loadingLyrics || !autoplayEnabled) return;
+    if (!session || session.loadingLyrics || queued || !autoplayEnabled) return;
     const seedKey = `${session.song.id}::${activeYtVideoId ?? session.youtubeVideoId ?? ""}`;
     if (
       prefetchedNextRef.current?.seedKey === seedKey ||
@@ -531,7 +607,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [session, activeYtVideoId, autoplayEnabled, songMood]);
+  }, [session, activeYtVideoId, autoplayEnabled, songMood, queued]);
 
   const playNextRelated = React.useCallback(
     async (overrideSeed?: {
@@ -541,6 +617,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       videoId?: string | null;
     }) => {
       if (isLoadingNextRef.current) return;
+      const data = readLibrary();
+      if (data.active && nextSong(data)) {
+        return playPlaylist(data.active, data.index + 1);
+      }
       const seedTitle = overrideSeed?.title ?? session?.song.title;
       const seedArtist = overrideSeed?.artist ?? session?.song.artist ?? "";
       const seedGenre = overrideSeed?.genre ?? session?.song.genre ?? null;
@@ -621,7 +701,12 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
           rhymeGroups: loadData.rhymeGroups ?? [],
           metrics: loadData.metrics ?? null,
         };
-        applyLoadedSession(loadedSession);
+        if (sessionRef.current?.song.id !== session?.song.id) return;
+        const latest = readLibrary();
+        if (latest.active && nextSong(latest)) {
+          isLoadingNextRef.current = false;
+          await playPlaylist(latest.active, latest.index + 1);
+        } else applyLoadedSession(loadedSession);
       } catch {
         showToast("Autoplay lookup failed — try again");
       } finally {
@@ -629,7 +714,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         setIsLoadingNext(false);
       }
     },
-    [session, activeYtVideoId, showToast, applyLoadedSession, songMood]
+    [session, activeYtVideoId, showToast, applyLoadedSession, songMood, playPlaylist]
   );
 
   // Restore last active song/view/timestamp across full page reloads (never jumps back to Home until user wants it!)
@@ -659,7 +744,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     setCurrentTime(snap.currentTime);
     setDuration(snap.duration);
     setActiveYtVideoId(resumeId ?? null);
-    setKaraokeViewMode(snap.karaokeViewMode);
+    setKaraokeViewMode(snap.session.bars.length ? snap.karaokeViewMode : "lyrics");
     if (pathname === "/") {
       setKaraokeOpen(snap.karaokeOpen);
     }
@@ -767,11 +852,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   const hasYouTubeVideo = Boolean(session?.youtubeVideoId && !ytFailed);
   const hasLyricsLoaded = Boolean(session?.foundLyrics && session.bars.length > 0);
-  const effectiveKaraokeViewMode: KaraokeViewMode = hasLyricsLoaded || session?.loadingLyrics
-    ? hasYouTubeVideo
-      ? karaokeViewMode
-      : "lyrics"
-    : "video";
+  const effectiveKaraokeViewMode: KaraokeViewMode =
+    !hasYouTubeVideo || (karaokeViewMode === "video-lyrics" && !hasLyricsLoaded)
+      ? "lyrics"
+      : karaokeViewMode;
   const isPureLyricsMode = false;
   const useFullYouTube = Boolean(hasYouTubeVideo);
   const mountYouTubePlayer = Boolean(
@@ -1152,6 +1236,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       toggleAutoplay,
       isLoadingNext,
       playNextRelated,
+      playPlaylist,
       isCurrentSongLiked,
       toggleLikeCurrentSong,
       toastMsg,
@@ -1189,6 +1274,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       toggleAutoplay,
       isLoadingNext,
       playNextRelated,
+      playPlaylist,
       isCurrentSongLiked,
       toggleLikeCurrentSong,
       toastMsg,
@@ -1200,7 +1286,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   return (
     <GlobalPlayerContext.Provider value={value}>
-      {children}
+      <SongMenus onQueue={queueSong} notify={showToast}>{children}</SongMenus>
 
       {/* Fallback HTML5 Audio Element (lives globally across all routes when YouTube isn't active) */}
       {!useFullYouTube && session?.song.previewUrl && (
@@ -1208,13 +1294,13 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
           ref={audioRef}
           src={session.song.previewUrl}
           muted={isMuted}
-          loop={!autoplayEnabled}
+          loop={!autoplayEnabled && !queued}
           onPlay={() => { setIsPlaying(true); setAutoplayBlocked(false); }}
           onPause={() => setIsPlaying(false)}
           onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 30)}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
           onEnded={() => {
-            if (autoplayEnabledRef.current) {
+            if (autoplayEnabledRef.current || nextSong(readLibrary())) {
               void playNextRelated();
             }
           }}
@@ -1346,7 +1432,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
               showToast(err.message);
             }}
             onEnded={() => {
-              if (autoplayEnabledRef.current) {
+              if (autoplayEnabledRef.current || nextSong(readLibrary())) {
                 void playNextRelated();
               }
             }}

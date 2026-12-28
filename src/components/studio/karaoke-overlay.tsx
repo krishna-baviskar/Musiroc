@@ -30,6 +30,7 @@ import { cn, formatSeconds } from "@/lib/utils";
 export type KaraokeViewMode = "lyrics" | "video-lyrics" | "video";
 
 interface KaraokeOverlayProps {
+  songMenu: React.ReactNode;
   open: boolean;
   loadingLyrics?: boolean;
   songTitle: string;
@@ -50,7 +51,6 @@ interface KaraokeOverlayProps {
   viewMode: KaraokeViewMode;
   hasYouTubeVideo: boolean;
   isYouTubeSource: boolean;
-  canUseLyricsOnly: boolean;
   videoMetadata?: YouTubeVideoMetadata | null;
   videoError?: YouTubePlayerErrorInfo | null;
   videoSlotRef: React.RefObject<HTMLDivElement | null>;
@@ -107,6 +107,7 @@ function formatVideoTypeLabel(type?: YouTubeVideoMetadata["videoType"]): string 
 }
 
 export function KaraokeOverlay({
+  songMenu,
   open,
   loadingLyrics,
   songTitle,
@@ -127,7 +128,6 @@ export function KaraokeOverlay({
   viewMode,
   hasYouTubeVideo,
   isYouTubeSource,
-  canUseLyricsOnly,
   videoMetadata,
   videoError,
   videoSlotRef,
@@ -155,7 +155,7 @@ export function KaraokeOverlay({
   }, [open, onClose]);
 
   const hasLyrics = bars.length > 0;
-  if (!open || (!loadingLyrics && !hasLyrics && !hasYouTubeVideo)) return null;
+  if (!open) return null;
 
   const activeIdx = hasLyrics
     ? Math.max(
@@ -186,7 +186,7 @@ export function KaraokeOverlay({
   const wordStates = currentBar ? computeWordProgress(currentBar.text, lineProgress) : [];
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const isSplitMode = hasLyrics && viewMode === "video-lyrics";
-  const isVideoOnlyMode = viewMode === "video" || (!hasLyrics && !loadingLyrics);
+  const isVideoOnlyMode = viewMode === "video" && hasYouTubeVideo;
   const showVideoSlot = isSplitMode || isVideoOnlyMode;
 
   const handleLyricTap = (barNumber: number) => {
@@ -208,10 +208,7 @@ export function KaraokeOverlay({
         id: "lyrics",
         label: "Lyrics",
         shortLabel: "Lyrics",
-        disabled: !hasLyrics || !canUseLyricsOnly,
-        disabledReason: !hasLyrics
-          ? "No lyrics are indexed for this track yet — click Exit to paste lyrics."
-          : undefined,
+        disabled: false,
       },
       {
         id: "video-lyrics",
@@ -238,7 +235,7 @@ export function KaraokeOverlay({
         ? hasLyrics
           ? "MUSIC VIDEO · SYNCED KARAOKE"
           : "MUSIC VIDEO · NO LYRICS INDEXED"
-        : "KARAOKE LIVE · TAP ANY LINE TO DECODE";
+        : !hasLyrics ? "NOW PLAYING" : "KARAOKE LIVE · TAP ANY LINE TO DECODE";
 
   const videoCaptionMeta = (
     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-white/60">
@@ -376,9 +373,37 @@ export function KaraokeOverlay({
         </button>
       )}
     </div>
-  ) : loadingLyrics ? (
-    <p role="status" className="animate-pulse text-lg text-white/70">Loading lyrics...</p>
-  ) : null;
+  ) : (
+    <div className="flex size-full flex-col items-center justify-center gap-4">
+      <div className="grid min-h-0 w-full flex-1 place-items-center [container-type:size]">
+        <div
+          aria-hidden="true"
+          className="vinyl-spin relative grid aspect-square w-[min(100cqw,100cqh,22rem)] place-items-center overflow-hidden rounded-full border border-white/20"
+          style={{
+            animationPlayState: isPlaying ? "running" : "paused",
+            boxShadow: `0 0 48px ${palette.primary}30, 0 16px 38px #0008`,
+            background: `conic-gradient(from 15deg, #08080c, #38383f, #08080c 25%, #131318, ${palette.primary}80, #08080c 78%, #08080c)`,
+          }}
+        >
+          <div className="absolute inset-0 rounded-full" style={{
+            background: "repeating-radial-gradient(circle, #0008 0 1px, #ffffff12 2px, transparent 3px 4px)",
+          }} />
+          <div className="relative size-[70%] overflow-hidden rounded-full ring-4 ring-black/70"
+            style={{ background: `conic-gradient(${palette.primary}, ${palette.secondary}, ${palette.accent}, ${palette.primary})` }}>
+            {(artworkUrl || videoMetadata?.thumbnailUrl) && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img alt="" src={artworkUrl || videoMetadata?.thumbnailUrl || undefined} draggable={false}
+                className="size-full object-cover" onError={e => { e.currentTarget.hidden = true; }} />
+            )}
+          </div>
+          <div className="absolute size-[6%] rounded-full border-2 border-white/40 bg-black ring-4 ring-black/60" />
+        </div>
+      </div>
+      <p role="status" className="pb-3 text-sm text-white/65">
+        {loadingLyrics ? "Loading lyrics..." : "Lyrics unavailable for this song"}
+      </p>
+    </div>
+  );
 
   return (
     <div
@@ -562,7 +587,7 @@ export function KaraokeOverlay({
             </div>
           </div>
         ) : (
-          <div className="relative flex h-full w-full min-w-0 flex-col items-center justify-center px-1 sm:px-50">
+          <div className={cn("relative flex h-full w-full min-w-0 flex-col items-center justify-center px-1", hasLyrics && "sm:px-50")}>
             {lyricsBlock}
           </div>
         )}
@@ -628,6 +653,8 @@ export function KaraokeOverlay({
             <span className="hidden sm:inline">Auto</span>
           </button>
         )}
+
+        {songMenu}
 
         <div className="flex items-center gap-2.5">
           <div

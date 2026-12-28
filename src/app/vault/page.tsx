@@ -1,12 +1,16 @@
 "use client";
 
+import { SongMenu } from "@/components/player/song-menu";
 import * as React from "react";
+import { useGlobalPlayer } from "@/components/player/global-player-provider";
+import { useLibrary, UP_NEXT, sameTrack, readLibrary, saveLibrary } from "@/lib/storage/playlists";
 import Link from "next/link";
 import {
   Clock,
   Disc3,
   Heart,
   History,
+  ListMusic,
   Play,
   Search,
   Share2,
@@ -33,7 +37,7 @@ import {
 } from "@/lib/storage/musiroc-store";
 import { cn, padBarNumber } from "@/lib/utils";
 
-type VaultTab = "bars" | "liked" | "history";
+type VaultTab = "playlists" | "bars" | "liked" | "history";
 
 function formatRelativeTime(iso: string): string {
   const ts = new Date(iso).getTime();
@@ -51,6 +55,8 @@ function formatRelativeTime(iso: string): string {
 }
 
 export default function VaultPage() {
+  const library = useLibrary();
+  const { playPlaylist, session, isLoadingNext, showToast } = useGlobalPlayer();
   const [activeTab, setActiveTab] = React.useState<VaultTab>("bars");
   const [bars, setBars] = React.useState<SavedVaultBar[]>([]);
   const [likedSongs, setLikedSongs] = React.useState<LikedSongEntry[]>([]);
@@ -62,6 +68,7 @@ export default function VaultPage() {
   const [cardPayload, setCardPayload] = React.useState<BarCardPayload | null>(null);
 
   React.useEffect(() => {
+    if (readLibrary().lists.length) setActiveTab("playlists");
     setBars(loadVaultBars());
     setLikedSongs(loadLikedSongs());
     setHistory(loadPlayHistory());
@@ -142,7 +149,7 @@ export default function VaultPage() {
     setLikedSongs(res.items);
   };
 
-  const totalCount = bars.length + likedSongs.length + history.length;
+  const totalCount = library.lists.length + bars.length + likedSongs.length + history.length;
 
   return (
     <div className="relative min-h-screen text-[#F7F6FF] pb-28">
@@ -196,7 +203,7 @@ export default function VaultPage() {
               THE VAULT.
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-[#B4ADC9]">
-              Your saved bars, liked songs, and full played music history — stored privately on this
+              Your playlists, saved bars, liked songs and play history — stored privately on this
               device.
             </p>
           </div>
@@ -208,7 +215,7 @@ export default function VaultPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
-                activeTab === "bars"
+                activeTab === "playlists" ? "Search playlists, songs or artists..." : activeTab === "bars"
                   ? "Filter bars, songs, artists..."
                   : activeTab === "liked"
                     ? "Search liked songs..."
@@ -219,15 +226,16 @@ export default function VaultPage() {
           </div>
         </div>
 
-        {/* 3-Tab Vault Switcher: Saved Bars | Liked Songs | Play History */}
+        {/* Vault sections */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="tablist"
             aria-label="Vault sections"
-            className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto items-center rounded-full liquid-glass p-1 border border-white/12 gap-1"
+            className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center rounded-3xl liquid-glass p-1 border border-white/12 gap-1"
           >
             {(
               [
+                { id: "playlists", label: "Playlists", short: "Playlists", count: library.lists.length, icon: ListMusic, activeClass: "bg-[#C8FF00] text-[#06040D]" },
                 { id: "bars", label: "Saved Bars", short: "Bars", count: bars.length, icon: Sparkles, activeClass: "bg-[#C8FF00] text-[#06040D]" },
                 { id: "liked", label: "Liked Songs", short: "Liked", count: likedSongs.length, icon: Heart, activeClass: "bg-[#FF2E93] text-white" },
                 { id: "history", label: "Play History", short: "History", count: history.length, icon: History, activeClass: "bg-[#00F0FF] text-[#06040D]" },
@@ -271,6 +279,71 @@ export default function VaultPage() {
         </div>
 
         {/* ================================================================= */}
+        {activeTab === "playlists" && (
+          <div className="space-y-4">
+            {!library.lists.length && (
+              <div className="rounded-3xl liquid-glass p-8 text-center">
+                <ListMusic className="mx-auto mb-3 size-8 text-[#C8FF00]" />
+                <p>Use the three dots on a song to create your first playlist.</p>
+                <Link href="/shows" className="mt-3 inline-block text-[#C8FF00]">Explore Shows</Link>
+              </div>
+            )}
+            {library.lists.map(list => {
+              const active = list.id === library.active;
+              const rows = list.songs.map((song, i) => ({ song, i })).filter(({ song }) =>
+                [list.name, song.title, song.artist].join(" ").toLowerCase().includes(qNorm));
+              if (!rows.length) return null;
+              return (
+                <section key={list.id} className="rounded-3xl liquid-glass p-4 sm:p-6">
+                  <header className="mb-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="truncate text-xl font-extrabold">{list.name}</h2>
+                      <p className="text-xs text-white/60">{list.songs.length} {list.songs.length === 1 ? "song" : "songs"}{list.id === UP_NEXT && " / Automatic playlist"}</p>
+                    </div>
+                    <button disabled={isLoadingNext} onClick={() => void playPlaylist(list.id, 0)}
+                      className="flex shrink-0 items-center gap-2 rounded-full bg-[#C8FF00] px-4 py-2 text-sm font-bold text-black disabled:opacity-50">
+                      <Play className="size-4 fill-current" />Play all
+                    </button>
+                  </header>
+                  {rows.map(({ song, i }) => {
+                    const current = active && library.index === i && session && sameTrack(session.song, song);
+                    const next = active && library.index + 1 === i;
+                    return (
+                      <div key={i} className="flex items-center gap-2 border-t border-white/10 py-2">
+                        <button disabled={isLoadingNext} onClick={() => void playPlaylist(list.id, i)}
+                          className="group flex min-w-0 flex-1 items-center gap-3 text-left">
+                          {song.artworkUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img alt="" loading="lazy" src={song.artworkUrl} className="size-11 rounded-lg object-cover" />
+                          ) : <Disc3 className="size-10 shrink-0 text-white/40" />}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold group-hover:text-[#C8FF00]">{song.title}</span>
+                            <span className="block truncate text-xs text-white/60">{song.artist}</span>
+                          </span>
+                          {(current || next) && <span className="text-xs text-[#C8FF00]">{current ? "Current" : "Next"}</span>}
+                          <Play className="size-4 shrink-0" />
+                        </button>
+                        <SongMenu song={song} />
+                        <button aria-label={`Remove ${song.title} from ${list.name}`} className="rounded-full p-2 text-white/60 hover:text-pink-400"
+                          onClick={() => {
+                            const songs = list.songs.filter((_, pos) => i !== pos);
+                            const lists = library.lists.map(p => p === list ? { ...p, songs } : p).filter(p => p.songs.length);
+                            try {
+                              saveLibrary({ lists, active: active && !songs.length ? null : library.active,
+                                index: active && i <= library.index ? library.index - 1 : library.index });
+                            } catch { showToast("Could not update playlist"); }
+                          }}><Trash2 className="size-4" /></button>
+                      </div>
+                    );
+                  })}
+                </section>
+              );
+            })}
+            {qNorm && library.lists.length > 0 && !library.lists.some(p => p.songs.some(song =>
+              [p.name, song.title, song.artist].join(" ").toLowerCase().includes(qNorm))) && <p>No matching playlists or songs.</p>}
+          </div>
+        )}
+
         {/* TAB 1: SAVED BARS (preserved masonry wall!)                       */}
         {/* ================================================================= */}
         {activeTab === "bars" && (
@@ -482,6 +555,7 @@ export default function VaultPage() {
                     >
                       <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
                     </Link>
+                    <SongMenu song={song} />
                     <button
                       type="button"
                       onClick={() => setLikedSongs(removeLikedSong(song.id))}
@@ -579,6 +653,7 @@ export default function VaultPage() {
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <SongMenu song={item} />
                       <button
                         type="button"
                         onClick={() =>

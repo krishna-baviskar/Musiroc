@@ -1,5 +1,6 @@
 "use client";
 
+import { SongMenu } from "@/components/player/song-menu";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -300,48 +301,50 @@ export function MusirocLanding({
       )}
 
       {searchResults.map((song) => (
-        <button
-          key={song.id}
-          type="button"
-          onClick={() => {
-            setSearchDropdownOpen(false);
-            onPicked?.();
-            void openSong(song);
-          }}
-          className="group w-full flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/10 transition-colors text-left cursor-pointer"
-        >
-          <div className="h-11 w-11 rounded-xl overflow-hidden bg-white/10 shrink-0 flex items-center justify-center">
-            {song.artworkUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={song.artworkUrl}
-                alt={song.title}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <Disc3 className="h-5 w-5 text-[#C8FF00]" />
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate">
-                {song.title}
-              </span>
-              {song.hasSyncedLyrics && (
-                <span className="rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase text-[#7CEEFF] shrink-0">
-                  Synced
-                </span>
+        <div key={song.id} className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setSearchDropdownOpen(false);
+              onPicked?.();
+              void openSong(song);
+            }}
+            className="group min-w-0 flex-1 flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/10 transition-colors text-left cursor-pointer"
+          >
+            <div className="h-11 w-11 rounded-xl overflow-hidden bg-white/10 shrink-0 flex items-center justify-center">
+              {song.artworkUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={song.artworkUrl}
+                  alt={song.title}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Disc3 className="h-5 w-5 text-[#C8FF00]" />
               )}
             </div>
-            <div className="text-xs text-white/65 truncate">
-              {song.artist}
-              {song.album ? ` · ${song.album}` : ""}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate">
+                  {song.title}
+                </span>
+                {song.hasSyncedLyrics && (
+                  <span className="rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase text-[#7CEEFF] shrink-0">
+                    Synced
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-white/65 truncate">
+                {song.artist}
+                {song.album ? ` · ${song.album}` : ""}
+              </div>
             </div>
-          </div>
-          <span className="h-8 w-8 rounded-full bg-white/15 group-hover:bg-[#C8FF00] text-white group-hover:text-[#0A0B0F] inline-flex items-center justify-center transition-colors shrink-0">
-            <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-          </span>
-        </button>
+            <span className="h-8 w-8 rounded-full bg-white/15 group-hover:bg-[#C8FF00] text-white group-hover:text-[#0A0B0F] inline-flex items-center justify-center transition-colors shrink-0">
+              <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+            </span>
+          </button>
+          <SongMenu song={song} />
+        </div>
       ))}
     </div>
   );
@@ -593,41 +596,43 @@ export function MusirocLanding({
                       </div>
                     ) : topIndia.length > 0 ? (
                       topIndia.map((track) => (
-                        <button
-                          key={track.id}
-                          type="button"
-                          onClick={() =>
-                            handlePlayFromLanding(track.query, track.title, track.artist)
-                          }
-                          className="group w-full flex items-center gap-2 sm:gap-2.5 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl hover:bg-white/[0.14] transition-colors text-left cursor-pointer"
-                        >
-                          <span className="w-4 sm:w-5 text-center font-mono text-[10px] sm:text-[10.5px] font-bold text-[#C8FF00] shrink-0">
-                            {String(track.rank).padStart(2, "0")}
-                          </span>
-                          <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg overflow-hidden bg-white/10 border border-white/15 shrink-0 flex items-center justify-center">
-                            {track.artworkUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={track.artworkUrl}
-                                alt={track.title}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <Disc3 className="h-4 w-4 text-[#C8FF00]" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11.5px] sm:text-[12.5px] font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate leading-snug">
-                              {track.title}
+                        <div key={track.id} className="flex min-w-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handlePlayFromLanding(track.query, track.title, track.artist)
+                            }
+                            className="group min-w-0 flex-1 flex items-center gap-2 sm:gap-2.5 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl hover:bg-white/[0.14] transition-colors text-left cursor-pointer"
+                          >
+                            <span className="w-4 sm:w-5 text-center font-mono text-[10px] sm:text-[10.5px] font-bold text-[#C8FF00] shrink-0">
+                              {String(track.rank).padStart(2, "0")}
+                            </span>
+                            <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg overflow-hidden bg-white/10 border border-white/15 shrink-0 flex items-center justify-center">
+                              {track.artworkUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={track.artworkUrl}
+                                  alt={track.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Disc3 className="h-4 w-4 text-[#C8FF00]" />
+                              )}
                             </div>
-                            <div className="text-[9.5px] sm:text-[10.5px] text-white/65 truncate leading-tight">
-                              {track.artist}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11.5px] sm:text-[12.5px] font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate leading-snug">
+                                {track.title}
+                              </div>
+                              <div className="text-[9.5px] sm:text-[10.5px] text-white/65 truncate leading-tight">
+                                {track.artist}
+                              </div>
                             </div>
-                          </div>
-                          <span className="h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-white/[0.1] group-hover:bg-[#C8FF00] text-white group-hover:text-[#0A0B0F] inline-flex items-center justify-center transition-colors shrink-0">
-                            <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
-                          </span>
-                        </button>
+                            <span className="h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-white/[0.1] group-hover:bg-[#C8FF00] text-white group-hover:text-[#0A0B0F] inline-flex items-center justify-center transition-colors shrink-0">
+                              <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
+                            </span>
+                          </button>
+                          <SongMenu song={track} />
+                        </div>
                       ))
                     ) : (
                       <div className="py-6 text-center font-mono text-[10.5px] text-white/60">
@@ -663,41 +668,43 @@ export function MusirocLanding({
                       </div>
                     ) : mostPlayed.length > 0 ? (
                       mostPlayed.map((track) => (
-                        <button
-                          key={track.id}
-                          type="button"
-                          onClick={() =>
-                            handlePlayFromLanding(track.query, track.title, track.artist)
-                          }
-                          className="group w-full flex items-center gap-2 sm:gap-2.5 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl hover:bg-white/[0.14] transition-colors text-left cursor-pointer"
-                        >
-                          <span className="w-4 sm:w-5 text-center font-mono text-[10px] sm:text-[10.5px] font-bold text-[#7CEEFF] shrink-0">
-                            {String(track.rank).padStart(2, "0")}
-                          </span>
-                          <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg overflow-hidden bg-white/10 border border-white/15 shrink-0 flex items-center justify-center">
-                            {track.artworkUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={track.artworkUrl}
-                                alt={track.title}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <Disc3 className="h-4 w-4 text-[#7CEEFF]" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11.5px] sm:text-[12.5px] font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate leading-snug">
-                              {track.title}
+                        <div key={track.id} className="flex min-w-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handlePlayFromLanding(track.query, track.title, track.artist)
+                            }
+                            className="group min-w-0 flex-1 flex items-center gap-2 sm:gap-2.5 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl hover:bg-white/[0.14] transition-colors text-left cursor-pointer"
+                          >
+                            <span className="w-4 sm:w-5 text-center font-mono text-[10px] sm:text-[10.5px] font-bold text-[#7CEEFF] shrink-0">
+                              {String(track.rank).padStart(2, "0")}
+                            </span>
+                            <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg overflow-hidden bg-white/10 border border-white/15 shrink-0 flex items-center justify-center">
+                              {track.artworkUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={track.artworkUrl}
+                                  alt={track.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Disc3 className="h-4 w-4 text-[#7CEEFF]" />
+                              )}
                             </div>
-                            <div className="text-[9.5px] sm:text-[10.5px] text-white/65 truncate leading-tight">
-                              {track.artist}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11.5px] sm:text-[12.5px] font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate leading-snug">
+                                {track.title}
+                              </div>
+                              <div className="text-[9.5px] sm:text-[10.5px] text-white/65 truncate leading-tight">
+                                {track.artist}
+                              </div>
                             </div>
-                          </div>
-                          <span className="h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-white/[0.1] group-hover:bg-[#C8FF00] text-white group-hover:text-[#0A0B0F] inline-flex items-center justify-center transition-colors shrink-0">
-                            <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
-                          </span>
-                        </button>
+                            <span className="h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-white/[0.1] group-hover:bg-[#C8FF00] text-white group-hover:text-[#0A0B0F] inline-flex items-center justify-center transition-colors shrink-0">
+                              <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
+                            </span>
+                          </button>
+                          <SongMenu song={track} />
+                        </div>
                       ))
                     ) : (
                       <div className="py-6 text-center font-mono text-[10.5px] text-white/60">
@@ -833,45 +840,47 @@ export function MusirocLanding({
                   ))
                 ) : trendingVideos.length > 0 ? (
                   trendingVideos.slice(0, 6).map((video) => (
-                    <button
-                      key={video.videoId}
-                      type="button"
-                      onClick={() =>
-                        handlePlayFromLanding(video.query, video.title, video.channelName)
-                      }
-                      className="group rounded-[16px] sm:rounded-[22px] bg-white hover:bg-[#0A0B0F] text-[#0D0F16] hover:text-white border border-black/8 overflow-hidden text-left transition-all duration-300 cursor-pointer shadow-[0_8px_30px_rgba(12,18,48,0.05)] hover:-translate-y-0.5 flex flex-col"
-                    >
-                      <div className="relative aspect-video w-full overflow-hidden bg-[#0A0B0F]">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={video.thumbnailUrl}
-                          alt={video.title}
-                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        />
-                        <span className="absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 rounded-full bg-[#E30613] text-white px-1.5 sm:px-2 py-0.5 font-mono text-[8px] sm:text-[9px] font-bold uppercase tracking-[0.06em] sm:tracking-[0.1em]">
-                          #{String(video.rank).padStart(2, "0")} · {video.viewsLabel}
-                        </span>
-                        {video.duration && (
-                          <span className="absolute bottom-1.5 right-1.5 sm:bottom-2 sm:right-2 rounded-md bg-black/75 backdrop-blur px-1 sm:px-1.5 py-0.5 font-mono text-[8.5px] sm:text-[9.5px] text-white">
-                            {video.duration}
+                    <div key={video.videoId} className="relative min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePlayFromLanding(video.query, video.title, video.channelName)
+                        }
+                        className="group h-full w-full min-w-0 rounded-[16px] sm:rounded-[22px] bg-white hover:bg-[#0A0B0F] text-[#0D0F16] hover:text-white border border-black/8 overflow-hidden text-left transition-all duration-300 cursor-pointer shadow-[0_8px_30px_rgba(12,18,48,0.05)] hover:-translate-y-0.5 flex flex-col"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-[#0A0B0F]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={video.thumbnailUrl}
+                            alt={video.title}
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
+                          <span className="absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 rounded-full bg-[#E30613] text-white px-1.5 sm:px-2 py-0.5 font-mono text-[8px] sm:text-[9px] font-bold uppercase tracking-[0.06em] sm:tracking-[0.1em]">
+                            #{String(video.rank).padStart(2, "0")} · {video.viewsLabel}
                           </span>
-                        )}
-                      </div>
-                      <div className="p-2 sm:p-3.5 flex items-center justify-between gap-1.5 sm:gap-2.5 flex-1">
-                        <div className="min-w-0">
-                          <div className="font-[family-name:var(--font-display)] text-[11.5px] sm:text-sm font-bold tracking-[-0.02em] truncate">
-                            {video.title}
-                          </div>
-                          <div className="text-[9.5px] sm:text-[11px] text-[#555C70] group-hover:text-white/70 truncate mt-0.5">
-                            {video.channelName}
-                            {video.ago ? ` · ${video.ago}` : ""}
-                          </div>
+                          {video.duration && (
+                            <span className="absolute bottom-1.5 right-1.5 sm:bottom-2 sm:right-2 rounded-md bg-black/75 backdrop-blur px-1 sm:px-1.5 py-0.5 font-mono text-[8.5px] sm:text-[9.5px] text-white">
+                              {video.duration}
+                            </span>
+                          )}
                         </div>
-                        <span className="h-6 w-6 sm:h-8 sm:w-8 rounded-full bg-[#F0F2F7] group-hover:bg-[#C8FF00] text-[#0D0F16] inline-flex items-center justify-center transition-colors shrink-0">
-                          <Play className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 fill-current ml-0.5" />
-                        </span>
-                      </div>
-                    </button>
+                        <div className="p-2 sm:p-3.5 flex items-center justify-between gap-1.5 sm:gap-2.5 flex-1">
+                          <div className="min-w-0">
+                            <div className="font-[family-name:var(--font-display)] text-[11.5px] sm:text-sm font-bold tracking-[-0.02em] truncate">
+                              {video.title}
+                            </div>
+                            <div className="text-[9.5px] sm:text-[11px] text-[#555C70] group-hover:text-white/70 truncate mt-0.5">
+                              {video.channelName}
+                              {video.ago ? ` · ${video.ago}` : ""}
+                            </div>
+                          </div>
+                          <span className="h-6 w-6 sm:h-8 sm:w-8 rounded-full bg-[#F0F2F7] group-hover:bg-[#C8FF00] text-[#0D0F16] inline-flex items-center justify-center transition-colors shrink-0">
+                            <Play className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      </button>
+                      <div className="absolute right-2 top-2"><SongMenu song={{ title: video.title, artist: video.channelName, youtubeVideoId: video.videoId, artworkUrl: video.thumbnailUrl }} /></div>
+                    </div>
                   ))
                 ) : (
                   <div className="col-span-2 rounded-[18px] sm:rounded-[22px] bg-white border border-black/8 py-10 text-center font-mono text-xs text-[#555C70]">
@@ -917,42 +926,44 @@ export function MusirocLanding({
                       </div>
                       <div className="divide-y divide-black/6 pt-1">
                         {mostPlayed.slice(0, 5).map((track) => (
-                          <button
-                            key={track.id}
-                            type="button"
-                            onClick={() =>
-                              handlePlayFromLanding(track.query, track.title, track.artist)
-                            }
-                            className="group w-full flex items-center gap-2 sm:gap-3 px-1.5 sm:px-2 py-1.5 sm:py-2 rounded-2xl hover:bg-[#0A0B0F] hover:text-white transition-all text-left cursor-pointer"
-                          >
-                            <span className="w-5 sm:w-6 text-center font-mono text-[10.5px] sm:text-xs font-bold text-[#E30613] group-hover:text-[#C8FF00] shrink-0">
-                              {String(track.rank).padStart(2, "0")}
-                            </span>
-                            <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl overflow-hidden bg-[#ECEFF6] shrink-0 flex items-center justify-center border border-black/6">
-                              {track.artworkUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={track.artworkUrl}
-                                  alt={track.title}
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <Disc3 className="h-4 w-4 text-[#E30613]" />
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="font-[family-name:var(--font-display)] text-[12px] sm:text-sm font-bold tracking-[-0.02em] truncate">
-                                {track.title}
+                          <div key={track.id} className="flex min-w-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePlayFromLanding(track.query, track.title, track.artist)
+                              }
+                              className="group min-w-0 flex-1 flex items-center gap-2 sm:gap-3 px-1.5 sm:px-2 py-1.5 sm:py-2 rounded-2xl hover:bg-[#0A0B0F] hover:text-white transition-all text-left cursor-pointer"
+                            >
+                              <span className="w-5 sm:w-6 text-center font-mono text-[10.5px] sm:text-xs font-bold text-[#E30613] group-hover:text-[#C8FF00] shrink-0">
+                                {String(track.rank).padStart(2, "0")}
+                              </span>
+                              <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl overflow-hidden bg-[#ECEFF6] shrink-0 flex items-center justify-center border border-black/6">
+                                {track.artworkUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={track.artworkUrl}
+                                    alt={track.title}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <Disc3 className="h-4 w-4 text-[#E30613]" />
+                                )}
                               </div>
-                              <div className="text-[10px] sm:text-[11px] text-[#555C70] group-hover:text-white/70 truncate">
-                                {track.artist}
-                                {track.genre ? ` · ${track.genre}` : ""}
+                              <div className="min-w-0 flex-1">
+                                <div className="font-[family-name:var(--font-display)] text-[12px] sm:text-sm font-bold tracking-[-0.02em] truncate">
+                                  {track.title}
+                                </div>
+                                <div className="text-[10px] sm:text-[11px] text-[#555C70] group-hover:text-white/70 truncate">
+                                  {track.artist}
+                                  {track.genre ? ` · ${track.genre}` : ""}
+                                </div>
                               </div>
-                            </div>
-                            <span className="h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-[#F0F2F7] group-hover:bg-[#C8FF00] text-[#0D0F16] inline-flex items-center justify-center transition-colors shrink-0">
-                              <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
-                            </span>
-                          </button>
+                              <span className="h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-[#F0F2F7] group-hover:bg-[#C8FF00] text-[#0D0F16] inline-flex items-center justify-center transition-colors shrink-0">
+                                <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
+                              </span>
+                            </button>
+                            <SongMenu song={track} />
+                          </div>
                         ))}
                       </div>
                     </div>
@@ -968,42 +979,44 @@ export function MusirocLanding({
                       </div>
                       <div className="divide-y divide-black/6 pt-1">
                         {topIndia.slice(0, 5).map((track) => (
-                          <button
-                            key={track.id}
-                            type="button"
-                            onClick={() =>
-                              handlePlayFromLanding(track.query, track.title, track.artist)
-                            }
-                            className="group w-full flex items-center gap-2 sm:gap-3 px-1.5 sm:px-2 py-1.5 sm:py-2 rounded-2xl hover:bg-[#0A0B0F] hover:text-white transition-all text-left cursor-pointer"
-                          >
-                            <span className="w-5 sm:w-6 text-center font-mono text-[10.5px] sm:text-xs font-bold text-[#1F3BFF] group-hover:text-[#C8FF00] shrink-0">
-                              {String(track.rank).padStart(2, "0")}
-                            </span>
-                            <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl overflow-hidden bg-[#ECEFF6] shrink-0 flex items-center justify-center border border-black/6">
-                              {track.artworkUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={track.artworkUrl}
-                                  alt={track.title}
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <Disc3 className="h-4 w-4 text-[#1F3BFF]" />
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="font-[family-name:var(--font-display)] text-[12px] sm:text-sm font-bold tracking-[-0.02em] truncate">
-                                {track.title}
+                          <div key={track.id} className="flex min-w-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePlayFromLanding(track.query, track.title, track.artist)
+                              }
+                              className="group min-w-0 flex-1 flex items-center gap-2 sm:gap-3 px-1.5 sm:px-2 py-1.5 sm:py-2 rounded-2xl hover:bg-[#0A0B0F] hover:text-white transition-all text-left cursor-pointer"
+                            >
+                              <span className="w-5 sm:w-6 text-center font-mono text-[10.5px] sm:text-xs font-bold text-[#1F3BFF] group-hover:text-[#C8FF00] shrink-0">
+                                {String(track.rank).padStart(2, "0")}
+                              </span>
+                              <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl overflow-hidden bg-[#ECEFF6] shrink-0 flex items-center justify-center border border-black/6">
+                                {track.artworkUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={track.artworkUrl}
+                                    alt={track.title}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <Disc3 className="h-4 w-4 text-[#1F3BFF]" />
+                                )}
                               </div>
-                              <div className="text-[10px] sm:text-[11px] text-[#555C70] group-hover:text-white/70 truncate">
-                                {track.artist}
-                                {track.genre ? ` · ${track.genre}` : ""}
+                              <div className="min-w-0 flex-1">
+                                <div className="font-[family-name:var(--font-display)] text-[12px] sm:text-sm font-bold tracking-[-0.02em] truncate">
+                                  {track.title}
+                                </div>
+                                <div className="text-[10px] sm:text-[11px] text-[#555C70] group-hover:text-white/70 truncate">
+                                  {track.artist}
+                                  {track.genre ? ` · ${track.genre}` : ""}
+                                </div>
                               </div>
-                            </div>
-                            <span className="h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-[#F0F2F7] group-hover:bg-[#C8FF00] text-[#0D0F16] inline-flex items-center justify-center transition-colors shrink-0">
-                              <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
-                            </span>
-                          </button>
+                              <span className="h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-[#F0F2F7] group-hover:bg-[#C8FF00] text-[#0D0F16] inline-flex items-center justify-center transition-colors shrink-0">
+                                <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
+                              </span>
+                            </button>
+                            <SongMenu song={track} />
+                          </div>
                         ))}
                       </div>
                     </div>

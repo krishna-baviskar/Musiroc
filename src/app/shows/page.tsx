@@ -1,5 +1,6 @@
 "use client";
 
+import { SongMenu } from "@/components/player/song-menu";
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -301,7 +302,7 @@ function ShowsHubContent() {
     const local = MUSIC_COLLECTIONS.flatMap(p => p.tracks);
     const chart = [
       ...liveTopIndia,
-      ...liveVideos.map(v => ({ title: v.title, artist: v.channelName, query: v.query })),
+      ...liveVideos.map(v => ({ title: v.title, artist: v.channelName, query: v.query, youtubeVideoId: v.videoId, artworkUrl: v.thumbnailUrl })),
     ];
     const matches = [...local, ...chart]
       .filter(t => matchesSearch(t.title + " " + t.artist, catalogQuery));
@@ -472,6 +473,7 @@ function ShowsHubContent() {
                   </div>
                 </div>
                 <button type="button" aria-label={`Play ${track.title} by ${track.artist}`} onClick={() => playSongQuery(track.query)} className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 group-hover:bg-[#C8FF00] group-hover:text-black"><Play className="size-3 fill-current" /></button>
+                <SongMenu song={{ ...track, artworkUrl: art }} />
               </div>
             );
           })}
@@ -788,6 +790,7 @@ function ShowsHubContent() {
                   >
                     <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
                   </button>
+                  <SongMenu song={{ ...track, artworkUrl: artworkMap[track.query] }} />
                 </div>
               ))}
             </div>
@@ -856,6 +859,7 @@ function ShowsHubContent() {
                         <button type="button" onClick={() => playSongQuery(track.query)} className="block max-w-full truncate text-sm font-bold">{track.title}</button>
                         <div className="truncate text-xs text-white/60"><ArtistCredits artist={track.artist} /></div>
                       </div>
+                      <SongMenu song={track} />
                     </div>
                   ))}
                 </div>
@@ -885,6 +889,7 @@ function ShowsHubContent() {
                   {(liveVideos.length > 0
                     ? liveVideos.slice(0, trendingLimit).map((v) => ({
                         key: v.videoId,
+                        song: { title: v.title, artist: v.channelName, youtubeVideoId: v.videoId, artworkUrl: v.thumbnailUrl },
                         title: v.title,
                         sub: `${v.channelName} · ${v.viewsLabel}`,
                         img: v.thumbnailUrl,
@@ -894,6 +899,7 @@ function ShowsHubContent() {
                       }))
                     : liveTopIndia.slice(0, trendingLimit).map((t) => ({
                         key: t.id,
+                        song: t,
                         title: t.title,
                         sub: t.artist,
                         img: t.artworkUrl,
@@ -902,49 +908,51 @@ function ShowsHubContent() {
                         tag: `#${String(t.rank).padStart(2, "0")}`,
                       }))
                   ).map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => playSongQuery(item.query)}
-                      className="group rounded-2xl liquid-glass overflow-hidden text-left border border-white/12 hover:border-[#C8FF00]/65 transition-all cursor-pointer flex flex-col"
-                    >
-                      <div className="relative aspect-video w-full bg-black/50 overflow-hidden">
-                        {item.img ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            loading="lazy"
-                            src={item.img}
-                            alt={item.title}
-                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                        ) : (
-                          <div className="h-full w-full flex items-center justify-center">
-                            <Disc3 className="h-7 w-7 text-[#C8FF00]" />
-                          </div>
-                        )}
-                        <span className="absolute top-1.5 left-1.5 rounded-full bg-[#E30613] text-white px-1.5 py-0.5 font-mono text-[9px] font-bold">
-                          {item.tag}
-                        </span>
-                        {item.dur && (
-                          <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] text-white">
-                            {item.dur}
+                    <div key={item.key} className="relative min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => playSongQuery(item.query)}
+                        className="group h-full w-full min-w-0 rounded-2xl liquid-glass overflow-hidden text-left border border-white/12 hover:border-[#C8FF00]/65 transition-all cursor-pointer flex flex-col"
+                      >
+                        <div className="relative aspect-video w-full bg-black/50 overflow-hidden">
+                          {item.img ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              loading="lazy"
+                              src={item.img}
+                              alt={item.title}
+                              className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
+                            />
+                          ) : (
+                            <div className="h-full w-full flex items-center justify-center">
+                              <Disc3 className="h-7 w-7 text-[#C8FF00]" />
+                            </div>
+                          )}
+                          <span className="absolute top-1.5 left-1.5 rounded-full bg-[#E30613] text-white px-1.5 py-0.5 font-mono text-[9px] font-bold">
+                            {item.tag}
                           </span>
-                        )}
-                      </div>
-                      <div className="p-2 sm:p-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
-                        <div className="min-w-0">
-                          <div className="text-[11.5px] sm:text-[13px] font-bold text-white group-hover:text-[#C8FF00] truncate">
-                            {item.title}
-                          </div>
-                          <div className="text-[9.5px] sm:text-[10.5px] text-[#B4ADC9] truncate mt-0.5">
-                            {item.sub}
-                          </div>
+                          {item.dur && (
+                            <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] text-white">
+                              {item.dur}
+                            </span>
+                          )}
                         </div>
-                        <span className="h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-white/10 group-hover:bg-[#C8FF00] text-white group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
-                          <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
-                        </span>
-                      </div>
-                    </button>
+                        <div className="p-2 sm:p-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] sm:text-[13px] font-bold text-white group-hover:text-[#C8FF00] truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[9.5px] sm:text-[10.5px] text-[#B4ADC9] truncate mt-0.5">
+                              {item.sub}
+                            </div>
+                          </div>
+                          <span className="h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-white/10 group-hover:bg-[#C8FF00] text-white group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
+                            <Play className="h-2.5 w-2.5 sm:h-3 sm:w-3 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      </button>
+                      <div className="absolute right-2 top-2"><SongMenu song={item.song} /></div>
+                    </div>
                   ))}
                 </div>
                 {trendingCount > 20 && (
@@ -1495,39 +1503,41 @@ function ShowsHubContent() {
               ) : liveTracks.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {liveTracks.map((song) => (
-                    <Link
-                      key={song.id}
-                      href={`/?q=${encodeURIComponent(`${song.title} ${song.artist}`)}`}
-                      className="group flex items-center gap-3 rounded-2xl bg-black/40 hover:bg-white/[0.08] border border-white/10 hover:border-[#00F0FF]/60 p-3 transition-all"
-                    >
-                      {song.artworkUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          loading="lazy"
-                          src={song.artworkUrl}
-                          alt={song.title}
-                          className="h-12 w-12 rounded-xl object-cover shrink-0 border border-white/10"
-                        />
-                      ) : (
-                        <div className="h-12 w-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                          <Disc3 className="h-5 w-5 text-[#00F0FF]" />
+                    <div key={song.id} className="flex min-w-0 items-center gap-1">
+                      <Link
+                        href={`/?q=${encodeURIComponent(`${song.title} ${song.artist}`)}`}
+                        className="group min-w-0 flex-1 flex items-center gap-3 rounded-2xl bg-black/40 hover:bg-white/[0.08] border border-white/10 hover:border-[#00F0FF]/60 p-3 transition-all"
+                      >
+                        {song.artworkUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            loading="lazy"
+                            src={song.artworkUrl}
+                            alt={song.title}
+                            className="h-12 w-12 rounded-xl object-cover shrink-0 border border-white/10"
+                          />
+                        ) : (
+                          <div className="h-12 w-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                            <Disc3 className="h-5 w-5 text-[#00F0FF]" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-bold text-white group-hover:text-[#00F0FF] truncate">
+                              {song.title}
+                            </span>
+                            {song.releaseYear && <span className="text-xs text-white/50">{song.releaseYear}</span>}
+                          </div>
+                          <div className="text-[11px] text-[#B4ADC9] truncate">
+                            {song.album || song.artist}
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-sm font-bold text-white group-hover:text-[#00F0FF] truncate">
-                            {song.title}
-                          </span>
-                          {song.releaseYear && <span className="text-xs text-white/50">{song.releaseYear}</span>}
-                        </div>
-                        <div className="text-[11px] text-[#B4ADC9] truncate">
-                          {song.album || song.artist}
-                        </div>
-                      </div>
-                      <span className="h-8 w-8 rounded-full bg-white/10 group-hover:bg-[#00F0FF] text-white group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                      </span>
-                    </Link>
+                        <span className="h-8 w-8 rounded-full bg-white/10 group-hover:bg-[#00F0FF] text-white group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        </span>
+                      </Link>
+                      <SongMenu song={song} />
+                    </div>
                   ))}
                 </div>
               ) : (

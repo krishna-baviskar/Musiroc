@@ -1,5 +1,6 @@
 "use client";
 
+import { SongMenu } from "@/components/player/song-menu";
 import * as React from "react";
 import Link from "next/link";
 import { Disc3, Loader2, Play, Search, Share2, Swords, Trophy } from "lucide-react";
@@ -485,36 +486,38 @@ export default function ArtistsVersusPage() {
                 {!songs.length && <p role="status">{songFilter ? "No songs match this filter." : "No catalog tracks available for this artist."}</p>}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {songs.slice(0, songLimit).map((song) => (
-                    <Link
-                      key={song.id}
-                      href={`/?q=${encodeURIComponent(`${song.title} ${song.artist}`)}`}
-                      className="group rounded-3xl liquid-glass p-4 flex items-center gap-3.5 hover:border-[#C8FF00]/60 transition-all"
-                    >
-                      {song.artworkUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          loading="lazy"
-                          src={song.artworkUrl}
-                          alt={song.title}
-                          className="h-14 w-14 rounded-xl object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="h-14 w-14 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                          <Disc3 className="h-6 w-6 text-[#C8FF00]" />
+                    <div key={song.id} className="flex min-w-0 items-center gap-1">
+                      <Link
+                        href={`/?q=${encodeURIComponent(`${song.title} ${song.artist}`)}`}
+                        className="group min-w-0 flex-1 rounded-3xl liquid-glass p-4 flex items-center gap-3.5 hover:border-[#C8FF00]/60 transition-all"
+                      >
+                        {song.artworkUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            loading="lazy"
+                            src={song.artworkUrl}
+                            alt={song.title}
+                            className="h-14 w-14 rounded-xl object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="h-14 w-14 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                            <Disc3 className="h-6 w-6 text-[#C8FF00]" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-extrabold text-white group-hover:text-[#C8FF00] truncate">
+                            {song.title}
+                          </div>
+                          <div className="text-xs text-[#B4ADC9] truncate">
+                            {[song.album || song.artist, song.releaseYear, plays[song.title.toLowerCase()] && `${plays[song.title.toLowerCase()]} plays`].filter(Boolean).join(" / ")}
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-extrabold text-white group-hover:text-[#C8FF00] truncate">
-                          {song.title}
-                        </div>
-                        <div className="text-xs text-[#B4ADC9] truncate">
-                          {[song.album || song.artist, song.releaseYear, plays[song.title.toLowerCase()] && `${plays[song.title.toLowerCase()]} plays`].filter(Boolean).join(" / ")}
-                        </div>
-                      </div>
-                      <span className="h-9 w-9 rounded-full bg-[#C8FF00]/15 group-hover:bg-[#C8FF00] text-[#C8FF00] group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                      </span>
-                    </Link>
+                        <span className="h-9 w-9 rounded-full bg-[#C8FF00]/15 group-hover:bg-[#C8FF00] text-[#C8FF00] group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        </span>
+                      </Link>
+                      <SongMenu song={song} />
+                    </div>
                   ))}
                 </div>
                 {songs.length > songLimit && <button type="button" onClick={() => setSongLimit(n => n + 24)}

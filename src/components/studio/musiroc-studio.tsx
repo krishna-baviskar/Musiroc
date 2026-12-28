@@ -2,6 +2,7 @@
 
 import { loadYouTubeIframeApi } from "./youtube-audio-engine";
 import type { ResolvedYouTubeVideoResult } from "@/lib/youtube/video-resolver";
+import { SongMenu } from "@/components/player/song-menu";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -255,7 +256,6 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
     setKaraokeViewMode,
     effectiveKaraokeViewMode,
     hasYouTubeVideo,
-    hasLyricsLoaded,
     useFullYouTube,
     activeVideoMetadata,
     audioRef,
@@ -781,9 +781,9 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           setIsBuffering(hasYt);
         }
         if (!startId && !song.previewUrl) {
-          setKaraokeViewMode(hasLyrics ? "lyrics" : "video");
+          setKaraokeViewMode("lyrics");
           setKaraokeOpen(hasLyrics || hasYt);
-        } else if (!hasLyrics && !hasYt) {
+        } else if (!hasLyrics && !hasYt && !song.previewUrl) {
           setKaraokeOpen(false);
         }
         setSession(current => current?.loadingLyrics && current.song === earlySong
@@ -1605,41 +1605,43 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
                     </div>
                   )}
                   {searchResults.map((song) => (
-                    <button
-                      key={song.id}
-                      type="button"
-                      onClick={() => void openSong(song)}
-                      className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.08] transition-colors text-left cursor-pointer"
-                    >
-                      {song.artworkUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={song.artworkUrl}
-                          alt={song.title}
-                          className="h-10 w-10 rounded-lg object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="h-10 w-10 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
-                          <Disc3 className="h-5 w-5 text-[#C8FF00]" />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-sm font-bold text-[#F7F6FF] truncate">
-                            {song.title}
-                          </span>
-                          {song.hasSyncedLyrics && (
-                            <span className="rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 px-1.5 py-0.2 font-mono text-[8px] font-bold uppercase text-[#00F0FF] shrink-0">
-                              Synced
+                    <div key={song.id} className="flex min-w-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void openSong(song)}
+                        className="min-w-0 flex-1 flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.08] transition-colors text-left cursor-pointer"
+                      >
+                        {song.artworkUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={song.artworkUrl}
+                            alt={song.title}
+                            className="h-10 w-10 rounded-lg object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="h-10 w-10 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
+                            <Disc3 className="h-5 w-5 text-[#C8FF00]" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-bold text-[#F7F6FF] truncate">
+                              {song.title}
                             </span>
-                          )}
+                            {song.hasSyncedLyrics && (
+                              <span className="rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 px-1.5 py-0.2 font-mono text-[8px] font-bold uppercase text-[#00F0FF] shrink-0">
+                                Synced
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#B4ADC9] truncate">{song.artist}</div>
                         </div>
-                        <div className="text-xs text-[#B4ADC9] truncate">{song.artist}</div>
-                      </div>
-                      <span className="h-7 w-7 rounded-full bg-[#C8FF00] text-[#06040D] inline-flex items-center justify-center shrink-0">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                      </span>
-                    </button>
+                        <span className="h-7 w-7 rounded-full bg-[#C8FF00] text-[#06040D] inline-flex items-center justify-center shrink-0">
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        </span>
+                      </button>
+                      <SongMenu song={song} />
+                    </div>
                   ))}
                 </div>
               )}
@@ -2922,6 +2924,12 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
       {/* FEATURE 2: FULLSCREEN KARAOKE OVERLAY (single YouTube player lives in GlobalPlayerProvider!) */}
       {session && (
         <KaraokeOverlay
+          songMenu={
+            <SongMenu song={{
+              ...session.song,
+              youtubeVideoId: activeVideoMetadata?.videoId ?? session.youtubeVideoId ?? session.song.youtubeVideoId,
+            }} />
+          }
           open={karaokeOpen}
           loadingLyrics={session.loadingLyrics}
           songTitle={session.song.title}
@@ -2942,7 +2950,6 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           viewMode={effectiveKaraokeViewMode}
           hasYouTubeVideo={hasYouTubeVideo}
           isYouTubeSource={useFullYouTube}
-          canUseLyricsOnly={hasLyricsLoaded}
           videoMetadata={activeVideoMetadata}
           videoError={ytError}
           videoSlotRef={karaokePlayerSlotRef}
