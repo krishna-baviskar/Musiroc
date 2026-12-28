@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import * as React from "react";
 import {
   ChevronDown,
@@ -7,6 +8,7 @@ import {
   ListVideo,
   Loader2,
   Minus,
+  Music,
   Pause,
   Play,
   Plus,
@@ -28,6 +30,7 @@ export type KaraokeViewMode = "lyrics" | "video-lyrics" | "video";
 
 interface KaraokeOverlayProps {
   open: boolean;
+  loadingLyrics?: boolean;
   songTitle: string;
   artist: string;
   artworkUrl?: string | null;
@@ -104,6 +107,7 @@ function formatVideoTypeLabel(type?: YouTubeVideoMetadata["videoType"]): string 
 
 export function KaraokeOverlay({
   open,
+  loadingLyrics,
   songTitle,
   artist,
   artworkUrl,
@@ -150,13 +154,13 @@ export function KaraokeOverlay({
   }, [open, onClose]);
 
   const hasLyrics = bars.length > 0;
-  if (!open || (!hasLyrics && !hasYouTubeVideo)) return null;
+  if (!open || (!loadingLyrics && !hasLyrics && !hasYouTubeVideo)) return null;
 
   const activeIdx = hasLyrics
     ? Math.max(
-        0,
-        bars.findIndex((b) => b.barNumber === activeBarNumber)
-      )
+      0,
+      bars.findIndex((b) => b.barNumber === activeBarNumber)
+    )
     : 0;
   const currentBar = hasLyrics ? bars[activeIdx] : null;
   const prevBar = hasLyrics && activeIdx > 0 ? bars[activeIdx - 1] : null;
@@ -181,7 +185,7 @@ export function KaraokeOverlay({
   const wordStates = currentBar ? computeWordProgress(currentBar.text, lineProgress) : [];
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const isSplitMode = hasLyrics && viewMode === "video-lyrics";
-  const isVideoOnlyMode = viewMode === "video" || !hasLyrics;
+  const isVideoOnlyMode = viewMode === "video" || (!hasLyrics && !loadingLyrics);
   const showVideoSlot = isSplitMode || isVideoOnlyMode;
 
   const handleLyricTap = (barNumber: number) => {
@@ -199,41 +203,41 @@ export function KaraokeOverlay({
     disabled: boolean;
     disabledReason?: string;
   }> = [
-    {
-      id: "lyrics",
-      label: "Lyrics",
-      shortLabel: "Lyrics",
-      disabled: !hasLyrics || !canUseLyricsOnly,
-      disabledReason: !hasLyrics
-        ? "No lyrics are indexed for this track yet — click Exit to paste lyrics."
-        : undefined,
-    },
-    {
-      id: "video-lyrics",
-      label: "Video + Lyrics",
-      shortLabel: "Split",
-      disabled: !hasYouTubeVideo || !hasLyrics,
-      disabledReason: !hasYouTubeVideo
-        ? "No YouTube video is available for this track."
-        : "No lyrics are indexed for this track yet — click Exit to paste lyrics.",
-    },
-    {
-      id: "video",
-      label: "Video",
-      shortLabel: "Video",
-      disabled: !hasYouTubeVideo,
-      disabledReason: "No YouTube video is available for this track.",
-    },
-  ];
+      {
+        id: "lyrics",
+        label: "Lyrics",
+        shortLabel: "Lyrics",
+        disabled: !hasLyrics || !canUseLyricsOnly,
+        disabledReason: !hasLyrics
+          ? "No lyrics are indexed for this track yet — click Exit to paste lyrics."
+          : undefined,
+      },
+      {
+        id: "video-lyrics",
+        label: "Video + Lyrics",
+        shortLabel: "Split",
+        disabled: !hasYouTubeVideo || !hasLyrics,
+        disabledReason: !hasYouTubeVideo
+          ? "No YouTube video is available for this track."
+          : "No lyrics are indexed for this track yet — click Exit to paste lyrics.",
+      },
+      {
+        id: "video",
+        label: "Video",
+        shortLabel: "Video",
+        disabled: !hasYouTubeVideo,
+        disabledReason: "No YouTube video is available for this track.",
+      },
+    ];
 
   const subtitleLabel =
     isSplitMode && hasYouTubeVideo
       ? "KARAOKE LIVE · TAP ANY LINE TO SEEK"
       : isVideoOnlyMode
-      ? hasLyrics
-        ? "MUSIC VIDEO · SYNCED KARAOKE"
-        : "MUSIC VIDEO · NO LYRICS INDEXED"
-      : "KARAOKE LIVE · TAP ANY LINE TO DECODE";
+        ? hasLyrics
+          ? "MUSIC VIDEO · SYNCED KARAOKE"
+          : "MUSIC VIDEO · NO LYRICS INDEXED"
+        : "KARAOKE LIVE · TAP ANY LINE TO DECODE";
 
   const videoCaptionMeta = (
     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-white/60">
@@ -318,8 +322,8 @@ export function KaraokeOverlay({
                   w.state === "active"
                     ? palette.primary
                     : w.state === "sung"
-                    ? "#FFFFFF"
-                    : "rgba(255,255,255,0.42)",
+                      ? "#FFFFFF"
+                      : "rgba(255,255,255,0.42)",
                 textShadow:
                   w.state === "active" ? `0 0 28px ${palette.primary}90` : "none",
               }}
@@ -371,6 +375,8 @@ export function KaraokeOverlay({
         </button>
       )}
     </div>
+  ) : loadingLyrics ? (
+    <p role="status" className="animate-pulse text-lg text-white/70">Loading lyrics...</p>
   ) : null;
 
   return (
@@ -425,7 +431,7 @@ export function KaraokeOverlay({
           paddingRight: "max(1rem, env(safe-area-inset-right))",
         }}
       >
-        <div className="min-w-0 flex-1 sm:pl-3">
+        <div className="min-w-0 basis-full sm:basis-auto sm:flex-1 sm:pl-3">
           <div
             className="font-mono text-[10px] uppercase tracking-[0.2em] truncate"
             style={{ color: palette.primary }}
@@ -437,8 +443,15 @@ export function KaraokeOverlay({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 sm:pr-3">
-          {/* Compact Viewing-Mode Selector immediately before Exit */}
+        <div className="flex w-full items-center justify-center gap-1 sm:w-auto sm:gap-2 sm:pr-3">
+          <Link
+            href="/shows"
+            title="Browse Shows and playlists"
+            aria-label="Open Shows and playlists"
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-[#C8FF00]/60 bg-[#C8FF00]/15 text-[#C8FF00] transition-colors hover:bg-[#C8FF00]/30 focus-visible:ring-2 focus-visible:ring-[#C8FF00] active:scale-95"
+          >
+            <Music className="size-4" />
+          </Link>
           <div
             role="group"
             aria-label="Karaoke viewing mode"
@@ -458,19 +471,19 @@ export function KaraokeOverlay({
                     if (!m.disabled) onChangeViewMode(m.id);
                   }}
                   className={cn(
-                    "h-8 rounded-full px-2.5 sm:px-3 font-mono text-[10px] sm:text-[11px] font-bold transition-all duration-200 whitespace-nowrap motion-reduce:transition-none",
+                    "h-8 rounded-full px-1.5 sm:px-3 font-mono text-[10px] sm:text-[11px] font-bold transition-all duration-200 whitespace-nowrap motion-reduce:transition-none",
                     m.disabled
                       ? "text-white/30 cursor-not-allowed"
                       : active
-                      ? "text-[#06040D] cursor-pointer"
-                      : "text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
+                        ? "text-[#06040D] cursor-pointer"
+                        : "text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
                   )}
                   style={
                     active && !m.disabled
                       ? {
-                          backgroundColor: palette.primary,
-                          boxShadow: `0 0 18px ${palette.primary}45`,
-                        }
+                        backgroundColor: palette.primary,
+                        boxShadow: `0 0 18px ${palette.primary}45`,
+                      }
                       : undefined
                   }
                 >
@@ -549,31 +562,8 @@ export function KaraokeOverlay({
             </div>
           </div>
         ) : (
-          <div className="relative w-full h-full flex flex-col md:flex-row items-center justify-center gap-5 px-1 sm:px-4">
-            <div className={cn("flex-1 min-w-0 flex flex-col items-center justify-center", hasYouTubeVideo && "md:pr-[220px]")}>
-              {lyricsBlock}
-            </div>
-            {/* Keep the single persistent YouTube player visibly mounted (>=200x200px) so Lyrics, Split & Video stay 100% synced and never pause or reload! */}
-            {hasYouTubeVideo && (
-              <div className="shrink-0 md:fixed md:right-5 md:bottom-24 flex flex-col items-center">
-                <div
-                  ref={videoSlotRef}
-                  className="relative w-[200px] h-[200px] min-h-[200px] min-w-[200px] rounded-2xl overflow-hidden border bg-black shadow-[0_18px_56px_rgba(0,0,0,0.68)] transition-all duration-300 ease-out motion-reduce:transition-none"
-                  style={{ borderColor: `${palette.primary}45` }}
-                >
-                  {videoError && (
-                    <YouTubeWatchFallback
-                      title={videoMetadata?.title || songTitle}
-                      channelName={videoMetadata?.channelName || artist}
-                      thumbnailUrl={videoMetadata?.thumbnailUrl || artworkUrl}
-                      watchUrl={videoError.watchUrl}
-                      message={videoError.message}
-                      accentColor={palette.primary}
-                    />
-                  )}
-                </div>
-              </div>
-            )}
+          <div className="relative flex h-full w-full min-w-0 flex-col items-center justify-center px-1 sm:px-50">
+            {lyricsBlock}
           </div>
         )}
       </div>

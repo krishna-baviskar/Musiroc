@@ -261,6 +261,7 @@ export interface TaskJsonCallOptions {
 export interface TaskJsonCallResult {
   json: Record<string, unknown>;
   modelUsed: string;
+  provider: string;
   cached: boolean;
 }
 
@@ -297,6 +298,7 @@ export async function callTaskLlmJson(
     return {
       json: hit.value as Record<string, unknown>,
       modelUsed: hit.modelUsed,
+      provider: getLlmConfig().provider,
       cached: true,
     };
   }
@@ -309,7 +311,114 @@ export async function callTaskLlmJson(
     );
   }
 
-  // Non-OpenRouter providers (OpenAI / Gemini / Anthropic / custom gateway)
+  // Non-OpenRouter providers (Gemini / Anthropic / OpenAI / custom OpenAI-compatible gateway)
+  if (config.provider === "gemini") {
+    const candidateModels = Array.from(
+      new Set([
+        config.model,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+      ])
+    );
+    let lastStatus = 502;
+    let lastError = "Gemini request failed.";
+
+    for (const modelName of candidateModels) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          modelName
+        )}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+        const res = await fetch(endpoint, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: opts.systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: opts.userPrompt }] }],
+            generationConfig: {
+              temperature: opts.temperature ?? 0.3,
+              maxOutputTokens: opts.maxTokens,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          lastStatus = res.status;
+          let detail = "";
+          try {
+            const errJson = JSON.parse(errText) as { error?: { message?: string } };
+            detail = errJson.error?.message?.slice(0, 180) ?? "";
+          } catch {
+            detail = errText.slice(0, 180);
+          }
+          lastError = detail
+            ? `Gemini returned HTTP ${res.status}: ${detail}`
+            : `Gemini returned HTTP ${res.status}.`;
+          // Fall back to next Gemini model when the model ID isn't found or is temporarily rate-limited
+          if (res.status === 404 || res.status === 429 || res.status >= 500) {
+            continue;
+          }
+          throw new FreeRouterError(lastError, res.status);
+        }
+
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+        const parsed = extractJsonObject(rawText);
+        if (!parsed) {
+          lastError = `Gemini model ${modelName} returned malformed JSON.`;
+          continue;
+        }
+        setResponseCache(opts.cacheKey, parsed, modelName);
+        return { json: parsed, modelUsed: modelName, provider: config.provider, cached: false };
+      } catch (err) {
+        if (err instanceof FreeRouterError) throw err;
+        lastError = err instanceof Error ? err.message : "Gemini network error.";
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    throw new FreeRouterError(lastError, lastStatus);
+  }
+
+  if (config.provider === "anthropic") {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": config.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: config.model,
+        max_tokens: opts.maxTokens,
+        temperature: opts.temperature ?? 0.3,
+        system: opts.systemPrompt,
+        messages: [{ role: "user", content: opts.userPrompt }],
+      }),
+    });
+    if (!res.ok) {
+      throw new FreeRouterError(`Anthropic returned HTTP ${res.status}.`, res.status);
+    }
+    const data = (await res.json()) as {
+      content?: Array<{ type: string; text?: string }>;
+    };
+    const rawText = data.content?.find((c) => c.type === "text")?.text ?? "";
+    const parsed = extractJsonObject(rawText);
+    if (!parsed) {
+      throw new FreeRouterError("Anthropic returned malformed JSON.", 502);
+    }
+    setResponseCache(opts.cacheKey, parsed, config.model);
+    return { json: parsed, modelUsed: config.model, provider: config.provider, cached: false };
+  }
+
   if (config.provider !== "openrouter") {
     const baseUrl = (config.baseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
     const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -339,7 +448,7 @@ export async function callTaskLlmJson(
       throw new FreeRouterError("AI returned malformed JSON.", 502);
     }
     setResponseCache(opts.cacheKey, parsed, config.model);
-    return { json: parsed, modelUsed: config.model, cached: false };
+    return { json: parsed, modelUsed: config.model, provider: config.provider, cached: false };
   }
 
   // OpenRouter account-wide daily free cap active? Avoid hammering endpoints needlessly.
@@ -449,7 +558,7 @@ export async function callTaskLlmJson(
 
       const modelUsed = data.model || candidate.id;
       setResponseCache(opts.cacheKey, parsed, modelUsed);
-      return { json: parsed, modelUsed, cached: false };
+      return { json: parsed, modelUsed, provider: "openrouter", cached: false };
     } catch (err) {
       if (err instanceof FreeRouterError) throw err;
       modelCooldownUntil.set(candidate.id, Date.now() + 2 * 60 * 1000);

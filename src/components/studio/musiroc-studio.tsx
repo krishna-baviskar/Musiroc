@@ -1,5 +1,7 @@
 "use client";
 
+import { loadYouTubeIframeApi } from "./youtube-audio-engine";
+import type { ResolvedYouTubeVideoResult } from "@/lib/youtube/video-resolver";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -247,7 +249,6 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
     ytError,
     setYtError,
     setYtFailed,
-    activeYtVideoId,
     setActiveYtVideoId,
     karaokeOpen,
     setKaraokeOpen,
@@ -612,9 +613,19 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
   }, [session, detailTab, fetchSongInfo]);
 
   // Open a song: load synced lyrics + full YouTube video + cache for Guess the Bar & Artist Stats
+  const pendingSong = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    void loadYouTubeIframeApi().catch(() => {});
+    return () => pendingSong.current?.abort();
+  }, []);
+
   const openSong = React.useCallback(
     async (song: PlayableSongResult, pastedLyrics?: string) => {
       setSearchDropdownOpen(false);
+      pendingSong.current?.abort();
+      const request = new AbortController();
+      pendingSong.current = request;
+      const { signal } = request;
       setLoadingSongTitle(`${song.title} — ${song.artist}`);
       setSearchError("");
       setBarDecodeError("");
@@ -664,20 +675,59 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           : null;
 
       try {
-        const res = await fetch("/api/songs/load", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: song.title,
-            artist: song.artist,
-            album: song.album,
-            durationMs: song.durationMs,
-            youtubeVideoId: song.youtubeVideoId ?? cachedYt?.video.videoId ?? null,
-            customLyrics: effectiveCustomLyrics,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not load track.");
+        const knownId = song.youtubeVideoId || cachedYt?.video.videoId || null;
+        const payload = {
+          title: song.title, artist: song.artist, album: song.album,
+          durationMs: song.durationMs, youtubeVideoId: knownId,
+        };
+        const resolveSeparately = !knownId && !effectiveCustomLyrics;
+        const post = async (url: string, body: object) => {
+          const res = await fetch(url, {
+            method: "POST", signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const result = await res.json();
+          if (!res.ok) throw new Error(result.error || "Could not load track.");
+          return result;
+        };
+        const load = post("/api/songs/load", {
+          ...payload, customLyrics: effectiveCustomLyrics, lyricsOnly: resolveSeparately,
+        }).catch((error: unknown) => ({ error }));
+        const resolved: ResolvedYouTubeVideoResult | null = resolveSeparately
+          ? await post("/api/youtube/resolve", payload).catch(() => null)
+          : null;
+        if (signal.aborted) return;
+        const startId = knownId || resolved?.video?.videoId || null;
+        const earlySong = { ...song, artworkUrl: song.artworkUrl ?? resolved?.video?.thumbnailUrl ?? null };
+        if (startId || song.previewUrl) {
+          // Use the click directly when a player and source are already ready.
+          if (startId) ytControllerRef.current?.loadVideoById(startId);
+          setActiveYtVideoId(startId);
+          setIsBuffering(Boolean(startId));
+          setKaraokeViewMode("lyrics");
+          setKaraokeOpen(true);
+          setSession({
+            loadingLyrics: true,
+            song: earlySong, youtubeVideoId: startId,
+            youtubeFallbackIds: resolved?.fallbackIds ?? cachedYt?.fallbackIds ?? [],
+            youtubeFallbackVideos: resolved?.fallbackVideos ?? cachedYt?.fallbackVideos ?? [],
+            youtubeVideoMetadata: resolved?.video ?? cachedYt?.video ?? null,
+            youtubeDurationSec: resolved?.video?.durationSec ?? null,
+            foundLyrics: false, synced: false, lyricsSource: "Loading",
+            language: null, bars: [], rhymeGroups: [], metrics: null,
+          });
+          setLoadingSongTitle(null);
+        }
+
+        const data = await load;
+        if (signal.aborted) return;
+        if (data.error) throw data.error;
+        if (resolved) {
+          data.youtubeVideoMetadata = resolved.video;
+          data.youtubeFallbackVideos = resolved.fallbackVideos;
+          data.youtubeFallbackIds = resolved.fallbackIds;
+        }
 
         const resolvedYtMeta: YouTubeVideoMetadata | null =
           data.youtubeVideoMetadata ?? cachedYt?.video ?? null;
@@ -690,7 +740,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
             ? data.youtubeFallbackIds
             : cachedYt?.fallbackIds ?? [];
         const resolvedVideoId: string | null =
-          data.youtubeVideoId ?? resolvedYtMeta?.videoId ?? null;
+          data.youtubeVideoId ?? resolvedYtMeta?.videoId ?? startId;
 
         if (resolvedYtMeta && resolvedYtMeta.embeddable) {
           saveCachedYouTubeVideo(
@@ -709,7 +759,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
             : null);
 
         const nextSession: LoadedSongSession = {
-          song: { ...song, artworkUrl: resolvedArtwork },
+          song: !startId && song.previewUrl ? earlySong : { ...song, artworkUrl: resolvedArtwork },
           foundLyrics: Boolean(data.foundLyrics),
           synced: Boolean(data.synced),
           lyricsSource: data.lyricsSource ?? "none",
@@ -724,30 +774,21 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
           metrics: data.metrics ?? null,
         };
 
-        if (!nextSession.youtubeVideoId) {
-          try {
-            ytControllerRef.current?.pause();
-          } catch {
-            // Ignore
-          }
-          ytControllerRef.current = null;
-        } else if (
-          nextSession.youtubeVideoId === activeYtVideoId &&
-          ytControllerRef.current
-        ) {
-          ytControllerRef.current.seekTo(0);
-          ytControllerRef.current.play();
-        }
-
         const hasLyrics = nextSession.foundLyrics && nextSession.bars.length > 0;
         const hasYt = Boolean(nextSession.youtubeVideoId);
-        setActiveYtVideoId(nextSession.youtubeVideoId);
-        setIsBuffering(hasYt);
-        setKaraokeViewMode(
-          hasLyrics ? (hasYt ? "video-lyrics" : "lyrics") : "video"
-        );
-        setKaraokeOpen(hasLyrics || hasYt);
-        setSession(nextSession);
+        if (nextSession.youtubeVideoId !== startId) {
+          setActiveYtVideoId(nextSession.youtubeVideoId);
+          setIsBuffering(hasYt);
+        }
+        if (!startId && !song.previewUrl) {
+          setKaraokeViewMode(hasLyrics ? "lyrics" : "video");
+          setKaraokeOpen(hasLyrics || hasYt);
+        } else if (!hasLyrics && !hasYt) {
+          setKaraokeOpen(false);
+        }
+        setSession(current => current?.loadingLyrics && current.song === earlySong
+          ? nextSession
+          : startId || song.previewUrl ? current : nextSession);
         if (nextSession.foundLyrics) {
           cacheAnalyzedSong(nextSession);
           setBarOfTheDay(getBarOfTheDay());
@@ -755,33 +796,15 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
         if (nextSession.youtubeDurationSec) {
           setDuration(nextSession.youtubeDurationSec);
         }
-
-        if (!nextSession.youtubeVideoId && song.previewUrl) {
-          setTimeout(() => {
-            const el = audioRef.current;
-            if (!el) return;
-            el.currentTime = 0;
-            el.volume = Math.max(0, Math.min(1, volume / 100));
-            el.play()
-              .then(() => {
-                setIsPlaying(true);
-                setAutoplayBlocked(false);
-              })
-              .catch(() => {
-                setIsPlaying(false);
-                setAutoplayBlocked(true);
-              });
-          }, 60);
-        }
       } catch (err) {
+        if (signal.aborted) return;
+        setSession(current => current?.loadingLyrics ? { ...current, loadingLyrics: false } : current);
         setSearchError(err instanceof Error ? err.message : "Could not load this song.");
       } finally {
-        setLoadingSongTitle(null);
+        if (!signal.aborted) setLoadingSongTitle(null);
       }
     },
     [
-      volume,
-      activeYtVideoId,
       setActiveYtVideoId,
       setAutoplayBlocked,
       setCurrentTime,
@@ -847,6 +870,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
   );
 
   const goHome = React.useCallback(() => {
+    pendingSong.current?.abort();
     prevInitialQueryRef.current = undefined;
     clearSession();
     setQuery("");
@@ -868,6 +892,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
     prevInitialQueryRef.current = initialQuery;
     if (!initialQuery) {
       if (prev) {
+        pendingSong.current?.abort();
         clearSession();
         setQuery("");
         setSearchResults([]);
@@ -1162,25 +1187,24 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
 
   const toggleAutoSync = React.useCallback(() => {
     if (!session) return;
-    setAutoSync((prev) => {
-      const next = !prev;
-      if (next) {
-        manualTapLockUntilRef.current = 0;
-        const matched = findBarForTime(session, effectiveAudioTime, duration);
-        if (matched !== null) {
-          manualScrollPauseUntilRef.current = 0;
-          setActiveBarNumber(matched);
-          setTimeout(() => {
-            scrollActiveBarInBoxOnly(matched, "smooth");
-          }, 40);
-        }
-        showToast("Lyric Sync ON — locked to song");
-      } else {
-        showToast("Lyric Sync OFF — tap any bar to jump song");
+    const next = !autoSync;
+    setAutoSync(next);
+    if (next) {
+      manualTapLockUntilRef.current = 0;
+      const matched = findBarForTime(session, effectiveAudioTime, duration);
+      if (matched !== null) {
+        manualScrollPauseUntilRef.current = 0;
+        setActiveBarNumber(matched);
+        setTimeout(() => {
+          scrollActiveBarInBoxOnly(matched, "smooth");
+        }, 40);
       }
-      return next;
-    });
+      showToast("Lyric Sync ON — locked to song");
+    } else {
+      showToast("Lyric Sync OFF — tap any bar to jump song");
+    }
   }, [
+    autoSync,
     session,
     findBarForTime,
     effectiveAudioTime,
@@ -2899,6 +2923,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
       {session && (
         <KaraokeOverlay
           open={karaokeOpen}
+          loadingLyrics={session.loadingLyrics}
           songTitle={session.song.title}
           artist={session.song.artist}
           artworkUrl={session.song.artworkUrl}

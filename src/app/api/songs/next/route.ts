@@ -1,3 +1,5 @@
+import { MUSIC_COLLECTIONS } from "@/lib/shows/music-collections";
+import { inferMood, type Mood } from "@/lib/song-mood";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import yts, { type VideoSearchResult } from "yt-search";
@@ -8,6 +10,7 @@ export const dynamic = "force-dynamic";
 const requestSchema = z.object({
   title: z.string().trim().min(1).max(200),
   artist: z.string().trim().max(200).optional().default(""),
+  mood: z.enum(["heartbreak", "party", "romantic", "chill", "energetic", "devotional"]).nullish(),
   genre: z.string().trim().max(80).nullable().optional(),
   youtubeVideoId: z.string().max(40).nullable().optional(),
   excludeKeys: z.array(z.string().max(220)).max(60).optional().default([]),
@@ -92,7 +95,7 @@ function norm(s: string): string {
   return s
     .toLowerCase()
     .replace(/\$/g, "s")
-    .replace(/[^a-z0-9\u0900-\u097f]+/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
 
@@ -112,7 +115,7 @@ function cleanTitle(raw: string): string {
 function primaryArtistOf(raw: string): string {
   return (
     raw
-      .split(/[,&×x]|\bfeat\.?\b|\bft\.?\b/i)[0]
+      .split(/[,&\u00d7]|\s+x\s+|\bfeat\.?\b|\bft\.?\b/i)[0]
       ?.replace(/\|.*$/, "")
       .trim() || raw.trim()
   );
@@ -128,6 +131,7 @@ function parseIsoDurationSec(iso?: string): number {
 function isBadCandidateTitle(title: string, currentTitle: string): boolean {
   const lt = title.toLowerCase();
   const lcur = currentTitle.toLowerCase();
+  if (/\b(?:covers?|mashups?|remix|compilation|playlist|medley|megamix|jukebox|reaction|karaoke|slowed|reverb)\b/i.test(title)) return true;
   const banned = [
     "reaction",
     "karaoke",
@@ -186,7 +190,18 @@ function splitArtistAndSong(videoTitle: string, channelName: string, fallbackArt
   };
 }
 
-function scoreCandidate(c: Candidate, curTitleNorm: string, curArtistNorm: string): number {
+const catalog = MUSIC_COLLECTIONS.flatMap(collection => collection.tracks.map(track => ({
+  title: norm(track.title),
+  artist: norm(primaryArtistOf(track.artist)),
+  mood: inferMood(track.title, track.vibe) ?? inferMood(collection.moodTags.join(" ")),
+  collection: collection.id,
+})));
+
+function contains(text: string, phrase: string) {
+  return Boolean(phrase && (" " + text + " ").includes(" " + phrase + " "));
+}
+
+function scoreCandidate(c: Candidate, curTitleNorm: string, curArtistNorm: string, mood?: Mood, collection?: string): number {
   const lt = c.title.toLowerCase();
   const lc = c.channelName.toLowerCase();
   let score = c.sameArtistBoost;
@@ -196,11 +211,12 @@ function scoreCandidate(c: Candidate, curTitleNorm: string, curArtistNorm: strin
   else if (/\bmusic\s*video\b/i.test(lt)) score += 12;
 
   if (OFFICIAL_LABEL_HINTS.some((h) => lc.includes(h))) score += 16;
-  const artistFirst = curArtistNorm.split(" ")[0] || "___";
-  const artistInTitle = curArtistNorm && artistFirst.length >= 3 && norm(c.title).includes(artistFirst);
-  const artistInChannel = curArtistNorm && artistFirst.length >= 3 && lc.includes(artistFirst);
-  if (artistInChannel) score += 26;
-  if (artistInTitle) score += 24;
+  const text = norm(c.title + " " + c.channelName.replace(/vevo$/i, ""));
+  const track = catalog.find(t => contains(text, t.title) && contains(text, t.artist));
+  const candidateMood = track?.mood ?? inferMood(c.title);
+  if (mood && candidateMood) score += mood === candidateMood ? 55 : -60;
+  if (collection && track?.collection === collection) score += 18;
+  if (contains(text, curArtistNorm)) score += 20;
 
   // High view count boosts genuinely beloved tracks (capped so relevance beats raw virality)
   if (c.views > 0) {
@@ -222,8 +238,6 @@ function scoreCandidate(c: Candidate, curTitleNorm: string, curArtistNorm: strin
     if (overlap >= 0.75) score -= 90;
   }
 
-  // Slight natural tie-breaker jitter across top related picks so autoplay feels alive
-  score += Math.random() * 6;
   return score;
 }
 
@@ -371,21 +385,17 @@ export async function POST(req: Request) {
       excludedSet.add(norm(cleanTitle(trimmed)));
     }
 
-    const queries: { q: string; boost: number }[] = [];
+    const seed = catalog.find(t => t.title === curTitleNorm && contains(norm(artist), t.artist));
+    const mood = seed?.mood ?? parsed.data.mood ?? inferMood(title, genre ?? "");
+    const style = genre && genre.toLowerCase() !== "music" ? genre : "";
+    const queries = [];
     if (primaryArtist) {
-      queries.push({ q: `${primaryArtist} official music video`, boost: 22 });
+      queries.push({ q: [primaryArtist, mood, "top songs official music video"].filter(Boolean).join(" "), boost: 4 });
     }
-    if (cleanedCurTitle) {
-      queries.push({
-        q: `songs like ${cleanedCurTitle} ${primaryArtist} official`.trim(),
-        boost: 16,
-      });
-    } else if (genre && genre.toLowerCase() !== "music" && genre.length >= 3) {
-      queries.push({ q: `best ${genre} songs official music video`, boost: 10 });
-    }
-    if (queries.length === 0) {
-      queries.push({ q: `${title} official music video`, boost: 10 });
-    }
+    queries.push({
+      q: [mood, style, "songs like", cleanedCurTitle, primaryArtist, "official music video"].filter(Boolean).join(" "),
+      boost: 0,
+    });
 
     const ytKey = process.env.YOUTUBE_API_KEY?.trim();
     let candidates: Candidate[] = [];
@@ -403,12 +413,14 @@ export async function POST(req: Request) {
         if (c.durationSec < 75 || c.durationSec > 540) return false;
         if (isBadCandidateTitle(c.title, title)) return false;
         const cNorm = norm(cleanTitle(c.title));
-        if (!cNorm || excludedSet.has(cNorm)) return false;
+        const song = norm(splitArtistAndSong(c.title, c.channelName, primaryArtist).title);
+        if (!cNorm || excludedSet.has(cNorm) || excludedSet.has(song)) return false;
+        if (curTitleNorm && contains(cNorm, curTitleNorm) && contains(cNorm, curArtistNorm)) return false;
         return true;
       })
       .map((c) => ({
         candidate: c,
-        score: scoreCandidate(c, curTitleNorm, curArtistNorm),
+        score: scoreCandidate(c, curTitleNorm, curArtistNorm, mood, seed?.collection),
       }))
       .sort((a, b) => b.score - a.score);
 
@@ -419,7 +431,7 @@ export async function POST(req: Request) {
 
     const guess = splitArtistAndSong(best.title, best.channelName, primaryArtist);
     const itunesHits = await enrichWithItunes(guess.title, guess.artist);
-    const hit = itunesHits?.[0];
+    const hit = itunesHits?.find(item => item.trackName && contains(norm(best.title), norm(cleanTitle(item.trackName))) && !excludedSet.has(norm(cleanTitle(item.trackName))));
 
     const finalTitle = hit?.trackName ? cleanTitle(hit.trackName) || guess.title : guess.title;
     const finalArtist = hit?.artistName || guess.artist;

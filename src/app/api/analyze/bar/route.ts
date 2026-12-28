@@ -130,7 +130,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ...parsed,
       source: "ai",
-      provider: "openrouter",
+      provider: result.provider,
       modelUsed: result.modelUsed,
     });
   } catch (err) {

@@ -18,6 +18,7 @@ const loadSchema = z.object({
   album: z.string().trim().max(200).nullable().optional(),
   durationMs: z.number().nullable().optional(),
   youtubeVideoId: z.string().max(40).nullable().optional(),
+  lyricsOnly: z.boolean().optional(),
   customLyrics: z.string().max(16000).optional(),
 });
 
@@ -331,7 +332,10 @@ export async function POST(request: Request) {
         })
       : fetchLyricsFromPublicApis(body.title, body.artist, body.durationMs);
 
-    if (isCustomOnly) {
+    if (body.lyricsOnly) {
+      ytResolved = emptyYtResult;
+      lyricsResult = await lyricsPromise;
+    } else if (isCustomOnly) {
       lyricsResult = await lyricsPromise;
       ytResolved = validExistingId
         ? await resolveYouTubeVideo({

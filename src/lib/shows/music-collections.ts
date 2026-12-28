@@ -362,3 +362,64 @@ export const MUSIC_COLLECTIONS: MusicCollectionPlaylist[] = [
     ],
   },
 ];
+
+// Artist shelves share the same track format as the themed playlists.
+const artistSets: [CollectionCategory, string, string, string][] = [
+  ["Bollywood", "Arijit Singh", "From quiet confessions to big film ballads", "Raabta|Hawayein|Phir Le Aya Dil|Khairiyat|Shayad|Muskurane|Ae Dil Hai Mushkil|Enna Sona|O Maahi|Ve Kamleya"],
+  ["Bollywood", "Shreya Ghoshal", "Strings, soaring vocals and film favourites", "Bairi Piya|Jaadu Hai Nasha Hai|Sun Raha Hai Female|Barso Re|Saibo|Teri Ore|Deewani Mastani|Ghar More Pardesiya|Param Sundari|Rozana"],
+  ["Bollywood", "KK", "Campus nostalgia and late-night drives", "Pal|Yaaron|Tadap Tadap|Awarapan Banjarapan|Tu Hi Meri Shab Hai|Khuda Jaane|Zara Sa|Dil Ibaadat|Alvida|Aankhon Mein Teri"],
+  ["Bollywood", "Sonu Nigam", "Romance across the decades", "Kal Ho Naa Ho|Abhi Mujh Mein Kahin|Suraj Hua Maddham|Saathiya|Deewana Tera|Main Agar Kahoon|Do Pal|Tumse Milke Dil Ka|Sandese Aate Hain|Soniyo"],
+  ["Bollywood", "Atif Aslam", "Guitar-led ballads and aching high notes", "Aadat|Woh Lamhe|Doorie|Tera Hone Laga Hoon|Tu Jaane Na|Pehli Nazar Mein|Jeena Jeena|Tere Sang Yaara|Dil Diyan Gallan|O Saathi"],
+  ["Bollywood", "Mohit Chauhan", "Mountain roads and movie love stories", "Tum Se Hi|Masakali|Pee Loon|Kun Faya Kun|Nadaan Parindey|Phir Se Ud Chala|Jo Bhi Main|Matargashti|Tujhe Bhula Diya|Yeh Dooriyan"],
+  ["Bollywood", "Shaan", "The sound of the early 2000s", "Tanha Dil|Bhool Ja|Chand Sifarish|Jab Se Tere Naina|Behti Hawa Sa Tha Woh|Woh Ladki Hai Kahan|Hey Shona|My Dil Goes Mmmm|Kuch To Hua Hai|Dus Bahane"],
+  ["Bollywood", "Kishore Kumar", "Golden-age melodies for a long drive", "O Mere Dil Ke Chain|Mere Sapno Ki Rani|Roop Tera Mastana|Neele Neele Ambar Par|Chookar Mere Man Ko|Pal Pal Dil Ke Paas|Zindagi Ek Safar|Khaike Paan Banaraswala|Rimjhim Gire Sawan|Humein Tumse Pyar Kitna"],
+  ["Bollywood", "Lata Mangeshkar", "Evergreen voices of Hindi cinema", "Lag Ja Gale|Ajeeb Dastan Hai Yeh|Piya Tose Naina Laage Re|Aap Ki Nazron Ne Samjha|Tere Bina Zindagi Se|Ek Pyar Ka Nagma Hai|Luka Chuppi|Tujhe Dekha To|Jiya Jale|Aayega Aanewala"],
+  ["Bollywood", "Jubin Nautiyal", "Soft vocals and slow-burning love songs", "Lut Gaye|Humnava Mere|Tum Hi Aana|Meri Aashiqui|Bewafa Tera Masoom Chehra|Dil Galti Kar Baitha Hai|Taaron Ke Shehar|Kinna Sona|Kuch To Bata Zindagi|Akh Lad Jaave"],
+  ["Punjabi", "Diljit Dosanjh", "Dance floor hits and laid-back pop", "Lover|Born to Shine|G.O.A.T.|Do You Know|Proper Patola|Clash|Patiala Peg|Laembadgini|Kinni Kinni|Hass Hass"],
+  ["Punjabi", "Karan Aujla", "Sharp hooks and Punjabi swagger", "Softly|Winning Speech|Admiring You|Players|On Top|Tauba Tauba|Mexico Koka|Chitta Kurta|Don't Look|Antidote"],
+  ["Punjabi", "Sidhu Moose Wala", "Hard-hitting Punjabi anthems", "So High|295|Legend|Same Beef|The Last Ride|Levels|Never Fold|East Side Flow|Old Skool|Just Listen"],
+  ["Punjabi", "AP Dhillon", "After-dark Punjabi pop", "Excuses|Brown Munde|Insane|Summer High|With You|Dil Nu|Tere Te|Spaceship|True Stories|Toxic"],
+  ["Punjabi", "Shubh", "Minimal beats and heavy bass", "We Rollin|Elevated|No Love|Baller|Cheques|Still Rollin|One Love|King Shit|Bandana|Safety Off"],
+  ["Rock & Indie", "Anuv Jain", "Acoustic stories for rainy evenings", "Baarishein|Alag Aasmaan|Husn|Gul|Mishri|Ocean|Riha|Maula|Antariksh|Jo Tum Mere Ho"],
+  ["Rock & Indie", "The Local Train", "Indian rock singalongs", "Aaoge Tum Kabhi|Choo Lo|Dil Mere|Khudi|Aaftab|Gustaakh|Kaise Jiyun|Mizaaj|Bandey|Dilnawaz"],
+  ["Rock & Indie", "Prateek Kuhad", "Coffeehouse folk in two languages", "cold/mess|Kasoor|Kho Gaye Hum Kahan|Tune Kaha|Tum Jab Paas|Oh Love|Shehron Ke Raaz|Just a Word|Co2|All I Need"],
+  ["Hip-Hop", "DIVINE", "Mumbai street stories", "Kohinoor|Mere Gully Mein|Farak|Jungli Sher|Mirchi|3:59 AM|Satya|Kaam 25|Chal Bombay|Baazigar"],
+  ["Hip-Hop", "Seedhe Maut", "Delhi flows and double-time verses", "Namastute|Nanchaku|Khatta Flow|101|Maina|Gandi Aulaad|Kohra|Do Guna|Luka Chippi|Hola Amigo"],
+  ["Hip-Hop", "KR$NA", "Desi rap wordplay", "No Cap|Say My Name|Vyanjan|Saza-E-Maut|I Guess|Been a While|Hola Amigo|Blowing Up|Still Here Intro|Fall Off"],
+  ["Hip-Hop", "Eminem", "Battle rap and personal stories", "Lose Yourself|Stan|Without Me|The Real Slim Shady|Not Afraid|Rap God|The Way I Am|Sing for the Moment|Till I Collapse|Houdini"],
+  ["Hip-Hop", "Kendrick Lamar", "West Coast storytelling", "Money Trees|DNA.|Alright|King Kunta|Swimming Pools|LOVE.|N95|Not Like Us|Luther|All the Stars"],
+  ["South Indian", "Anirudh Ravichander", "Tamil cinema dance and stadium anthems", "Why This Kolaveri Di|Arabic Kuthu|Vaathi Coming|Hukum|Badass|Chaleya|Dippam Dappam|Megham Karukatha|Aaluma Doluma|Don'u Don'u Don'u"],
+  ["South Indian", "Sid Sriram", "Tamil and Telugu love songs", "Adiye|Thalli Pogathey|Maruvaarthai|Inkem Inkem Inkem Kaavaale|Samajavaragamana|Srivalli|Vachindamma|Kadalalle|Ennodu Nee Irundhaal|Kannana Kanne"],
+  ["Devotional", "Jubin Nautiyal", "Morning bhajans and prayers", "Mere Ghar Ram Aaye Hain|Shri Krishna Govind Hare Murari|Meri Maa Ke Barabar Koi Nahi|Mere Baba|Hey Shambhu|Shri Ram Janki Baithe Hai|Mere Kanha|Sita Ram|Hanuman Chalisa|Mere Bhole Nath"],
+  ["Global Pop", "Taylor Swift", "From country roots to synth pop", "Love Story|You Belong With Me|Style|Blank Space|Cruel Summer|Anti-Hero|Cardigan|August|Enchanted|Delicate"],
+  ["Global Pop", "The Weeknd", "Neon synths and late-night R&B", "After Hours|Starboy|Blinding Lights|Save Your Tears|The Hills|Die For You|Out of Time|Call Out My Name|I Feel It Coming|In Your Eyes"],
+  ["Global Pop", "Billie Eilish", "Whispered pop and cinematic ballads", "Ocean Eyes|Bellyache|Bad Guy|Lovely|Everything I Wanted|Happier Than Ever|Birds of a Feather|Wildflower|Lunch|What Was I Made For"],
+  ["Global Pop", "Ed Sheeran", "Acoustic pop and wedding favourites", "Thinking Out Loud|Photograph|Perfect|Shape of You|The A Team|Castle on the Hill|Shivers|Bad Habits|Galway Girl|I See Fire"],
+  ["Global Pop", "Adele", "Piano ballads and powerful choruses", "Hello|Someone Like You|Rolling in the Deep|Easy on Me|Set Fire to the Rain|Skyfall|When We Were Young|Chasing Pavements|Send My Love|Love in the Dark"],
+  ["Global Pop", "Dua Lipa", "Disco pop for the dance floor", "Levitating|Don't Start Now|New Rules|Physical|Houdini|Training Season|Dance the Night|Break My Heart|Love Again|IDGAF"],
+  ["Global Pop", "Bruno Mars", "Funk grooves and slow dances", "Grenade|Just the Way You Are|Marry You|Treasure|Locked Out of Heaven|24K Magic|That's What I Like|When I Was Your Man|Versace on the Floor|The Lazy Song"],
+  ["Global Pop", "BTS", "K-pop singalongs", "Dynamite|Butter|Spring Day|Fake Love|Boy With Luv|DNA|Black Swan|Life Goes On|Mic Drop|Permission to Dance"],
+  ["Global Pop", "BLACKPINK", "K-pop dance hits", "Pink Venom|Shut Down|How You Like That|Kill This Love|DDU-DU DDU-DU|Boombayah|Playing With Fire|Lovesick Girls|As If It's Your Last|Whistle"],
+  ["Rock & Indie", "Coldplay", "Stadium choruses and piano favourites", "Yellow|Fix You|Viva La Vida|The Scientist|Paradise|Clocks|A Sky Full of Stars|Adventure of a Lifetime|Sparks|Hymn for the Weekend"],
+  ["Rock & Indie", "Linkin Park", "Heavy riffs and electronic rock", "Numb|In the End|Crawling|Faint|Breaking the Habit|Somewhere I Belong|What I've Done|One Step Closer|New Divide|Lost"],
+  ["Rock & Indie", "Arctic Monkeys", "Indie rock after midnight", "Do I Wanna Know|R U Mine|505|I Wanna Be Yours|Arabella|Fluorescent Adolescent|Snap Out of It|Why'd You Only Call Me When You're High|Cornerstone|Mardy Bum"],
+  ["Rock & Indie", "Imagine Dragons", "High-energy workout rock", "Believer|Thunder|Radioactive|Demons|Whatever It Takes|Natural|Enemy|Bones|Warriors|It's Time"],
+  ["Global Pop", "Rihanna", "Pop, dancehall and R&B", "Umbrella|Diamonds|Stay|Work|We Found Love|Only Girl|Don't Stop the Music|Needed Me|Love on the Brain|Disturbia"],
+];
+const themes = MUSIC_COLLECTIONS.slice();
+for (const [index, [category, artist, subtitle, titles]] of artistSets.entries()) {
+  const theme = themes[index % themes.length];
+  const id = (category + "-" + artist).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  MUSIC_COLLECTIONS.push({
+    id,
+    category,
+    title: category === "Devotional" ? artist + " Bhajans" : artist + " Essentials",
+    subtitle,
+    badge: "ARTIST MIX",
+    pillClass: theme.pillClass,
+    accentGradient: theme.accentGradient,
+    coverAccent: theme.coverAccent,
+    moodTags: [artist, category],
+    tracks: titles.split("|").map(title => ({ title, artist, query: title + " " + artist })),
+  });
+}

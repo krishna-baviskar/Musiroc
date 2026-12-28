@@ -30,6 +30,7 @@ export interface TopIndiaResponse {
   source: string;
   videosSource: "youtube-api" | "youtube-live" | "fallback";
   updatedAt: string;
+  chartTracks?: TopIndiaTrack[];
   tracks: TopIndiaTrack[];
   mostPlayed: TopIndiaTrack[];
   trendingVideos: TrendingMusicVideo[];
@@ -70,6 +71,7 @@ interface YtApiVideoItem {
   };
 }
 
+const TRENDING_LIMIT = 50;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min short TTL for fresh live updates
 let cache: { expiresAt: number; payload: TopIndiaResponse } | null = null;
 
@@ -112,7 +114,7 @@ const EXCLUDE_TITLE_RE =
 async function fetchTrendingVideosFromApi(apiKey: string): Promise<TrendingMusicVideo[]> {
   const url =
     "https://www.googleapis.com/youtube/v3/videos" +
-    `?part=snippet,statistics,contentDetails&chart=mostPopular&videoCategoryId=10&regionCode=IN&maxResults=20&key=${encodeURIComponent(apiKey)}`;
+    `?part=snippet,statistics,contentDetails&chart=mostPopular&videoCategoryId=10&regionCode=IN&maxResults=${TRENDING_LIMIT}&key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
     cache: "no-store",
     signal: AbortSignal.timeout(6500),
@@ -122,7 +124,7 @@ async function fetchTrendingVideosFromApi(apiKey: string): Promise<TrendingMusic
   const items = Array.isArray(data.items) ? data.items : [];
   return items
     .filter((it) => it.id && it.snippet?.title && !EXCLUDE_TITLE_RE.test(it.snippet.title))
-    .slice(0, 12)
+    .slice(0, TRENDING_LIMIT)
     .map((it, idx) => {
       const videoId = String(it.id);
       const title = String(it.snippet?.title || "").trim();
@@ -169,7 +171,7 @@ async function fetchTrendingVideosFallback(
   for (const s of settled) {
     if (s.status !== "fulfilled") continue;
     const list = Array.isArray(s.value?.videos) ? s.value.videos : [];
-    for (const v of list.slice(0, 8)) {
+    for (const v of list.slice(0, 20)) {
       if (!v.videoId || seen.has(v.videoId)) continue;
       if (EXCLUDE_TITLE_RE.test(v.title)) continue;
       const secs = v.seconds ?? v.duration?.seconds ?? 0;
@@ -209,7 +211,7 @@ async function fetchTrendingVideosFallback(
     if (usedKeys.has(norm)) continue;
     usedKeys.add(norm);
     picked.push({ ...item, rank: picked.length + 1 });
-    if (picked.length >= 12) break;
+    if (picked.length >= TRENDING_LIMIT) break;
   }
   return picked;
 }
@@ -223,13 +225,14 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  let chartTracks: TopIndiaTrack[] = [];
   let tracks: TopIndiaTrack[] = [];
   let mostPlayed: TopIndiaTrack[] = [];
   let updatedAt = new Date().toISOString();
 
   try {
     const res = await fetch(
-      "https://rss.applemarketingtools.com/api/v2/in/music/most-played/16/songs.json",
+      "https://rss.applemarketingtools.com/api/v2/in/music/most-played/50/songs.json",
       {
         cache: "no-store",
         signal: AbortSignal.timeout(6500),
@@ -241,7 +244,7 @@ export async function GET(req: NextRequest) {
       const rawList = Array.isArray(data.feed?.results) ? data.feed.results : [];
       const mapped: TopIndiaTrack[] = rawList
         .filter((item) => Boolean(item.name && item.artistName))
-        .slice(0, 16)
+        .slice(0, TRENDING_LIMIT)
         .map((item, idx) => {
           const title = String(item.name || "").trim();
           const artist = String(item.artistName || "").trim();
@@ -262,6 +265,7 @@ export async function GET(req: NextRequest) {
             query: `${cleanTitle} ${primaryArtist}`,
           };
         });
+      chartTracks = mapped;
       tracks = mapped.slice(0, 8);
       mostPlayed = mapped.slice(8, 16);
       updatedAt = new Date().toISOString();
@@ -300,6 +304,7 @@ export async function GET(req: NextRequest) {
     videosSource,
     updatedAt,
     tracks,
+    chartTracks: trendingVideos.length ? undefined : chartTracks,
     mostPlayed,
     trendingVideos,
   };

@@ -64,7 +64,7 @@ function ShowsHubContent() {
   const playlistId = searchParams.get("playlist");
 
   const [hubFilter, setHubFilter] = React.useState<
-    "ALL" | "PLAYLISTS" | "SHOWS" | CollectionCategory
+    "ALL" | "PLAYLISTS" | "ARTISTS" | "SHOWS" | CollectionCategory
   >("ALL");
   const [familyFilter, setFamilyFilter] = React.useState<"ALL" | ShowFamily>("ALL");
   const [filterText, setFilterText] = React.useState("");
@@ -75,6 +75,7 @@ function ShowsHubContent() {
     () =>
       [
         { id: "ALL", label: "All Collections" },
+        { id: "ARTISTS", label: "Artist Mixes" },
         { id: "PLAYLISTS", label: "Playlists" },
         ...COLLECTION_CATEGORIES.map((c) => ({ id: c, label: c })),
         { id: "SHOWS", label: "Reality Shows" },
@@ -108,6 +109,9 @@ function ShowsHubContent() {
   // Live trending music charts & music videos shown inside the Collections hub
   const [liveTopIndia, setLiveTopIndia] = React.useState<TopIndiaTrack[]>([]);
   const [liveVideos, setLiveVideos] = React.useState<TrendingMusicVideo[]>([]);
+  const [showAllTrending, setShowAllTrending] = React.useState(false);
+  const trendingCount = liveVideos.length || liveTopIndia.length;
+  const trendingLimit = showAllTrending ? trendingCount : 20;
   const [refreshingTrending, setRefreshingTrending] = React.useState(false);
 
   // Real song artwork lookup cache for playlist 2x2 collages & track rows
@@ -122,7 +126,7 @@ function ShowsHubContent() {
       );
       if (!res.ok) return;
       const data = (await res.json()) as TopIndiaResponse;
-      setLiveTopIndia(Array.isArray(data.tracks) ? data.tracks : []);
+      setLiveTopIndia(data.chartTracks ?? data.tracks ?? []);
       setLiveVideos(Array.isArray(data.trendingVideos) ? data.trendingVideos : []);
     } catch {
       // Preserve previously fetched trending items
@@ -135,28 +139,6 @@ function ShowsHubContent() {
     void loadTrending(false);
   }, [loadTrending]);
 
-  // Batch-load first 4 song covers per playlist for crisp Spotify-style 2x2 cover collages
-  React.useEffect(() => {
-    let active = true;
-    const queries = Array.from(
-      new Set(MUSIC_COLLECTIONS.flatMap((p) => p.tracks.slice(0, 4).map((t) => t.query)))
-    );
-    fetch("/api/shows/artwork", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ queries }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { artwork?: Record<string, string | null> } | null) => {
-        if (!active || !data?.artwork) return;
-        setArtworkMap((prev) => ({ ...prev, ...data.artwork }));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
   // Live catalog tracks loaded for Level 3 (when inspecting a specific artist inside a season)
   const [liveTracks, setLiveTracks] = React.useState<PlayableSongResult[]>([]);
   const [loadingLiveTracks, setLoadingLiveTracks] = React.useState(false);
@@ -165,31 +147,6 @@ function ShowsHubContent() {
     () => MUSIC_COLLECTIONS.find((p) => p.id === playlistId) ?? null,
     [playlistId]
   );
-
-  // Fetch artwork for ALL songs inside the currently opened playlist
-  React.useEffect(() => {
-    if (!selectedPlaylist) return;
-    const missing = selectedPlaylist.tracks
-      .map((t) => t.query)
-      .filter((q) => !(q in artworkMap));
-    if (missing.length === 0) return;
-
-    let active = true;
-    fetch("/api/shows/artwork", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ queries: missing }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { artwork?: Record<string, string | null> } | null) => {
-        if (!active || !data?.artwork) return;
-        setArtworkMap((prev) => ({ ...prev, ...data.artwork }));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [selectedPlaylist, artworkMap]);
 
   const selectedSeason: RapShowSeason | null = React.useMemo(
     () => INDIAN_RAP_SHOW_SEASONS.find((s) => s.id === seasonId) ?? null,
@@ -302,7 +259,9 @@ function ShowsHubContent() {
   const filteredPlaylists = React.useMemo(() => {
     if (hubFilter === "SHOWS") return [];
     return MUSIC_COLLECTIONS.filter((p) => {
-      if (hubFilter !== "ALL" && hubFilter !== "PLAYLISTS" && p.category !== hubFilter) {
+      if (hubFilter === "ARTISTS") {
+        if (p.badge !== "ARTIST MIX") return false;
+      } else if (hubFilter !== "ALL" && hubFilter !== "PLAYLISTS" && p.category !== hubFilter) {
         return false;
       }
       if (!qNorm) return true;
@@ -319,6 +278,47 @@ function ShowsHubContent() {
       return hay.includes(qNorm);
     });
   }, [hubFilter, qNorm]);
+
+  const [browse, setBrowse] = React.useState({ filter: "", page: 0 });
+  const filter = hubFilter + "/" + qNorm;
+  const page = browse.filter === filter ? browse.page : 0;
+  const pageSize = 12;
+  const visiblePlaylists = React.useMemo(
+    () => filteredPlaylists.slice(page * pageSize, (page + 1) * pageSize),
+    [filteredPlaylists, page]
+  );
+  const trackMatches = React.useMemo(() => {
+    if (!qNorm) return [];
+    const matches = filteredPlaylists.flatMap(p => p.tracks)
+      .filter(t => (t.title + " " + t.artist).toLowerCase().includes(qNorm))
+      .sort((a, b) => Number(b.title.toLowerCase().startsWith(qNorm)) - Number(a.title.toLowerCase().startsWith(qNorm)));
+    return Array.from(new Map(matches.map(t => [t.query.toLowerCase(), t])).values());
+  }, [qNorm, filteredPlaylists]);
+
+  React.useEffect(() => {
+    if (seasonId) return;
+    const tracks = selectedPlaylist?.tracks ?? visiblePlaylists.flatMap(p => p.tracks.slice(0, 4));
+    const queries = Array.from(new Set(tracks.map(t => t.query))).filter(q => !(q in artworkMap));
+    if (!queries.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/shows/artwork", {
+          method: "POST", signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ queries }),
+        });
+        if (!res.ok) return;
+        const { artwork } = await res.json();
+        if (!controller.signal.aborted && artwork && Object.keys(artwork).length) {
+          setArtworkMap(prev => ({ ...prev, ...artwork }));
+        }
+      } catch {
+        // Keep the disc placeholders when the artwork service is unavailable.
+      }
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [selectedPlaylist, visiblePlaylists, seasonId, artworkMap]);
 
   const filteredSeasons = React.useMemo(() => {
     if (hubFilter !== "ALL" && hubFilter !== "SHOWS") return [];
@@ -752,19 +752,48 @@ function ShowsHubContent() {
               </div>
 
               <p className="text-[11px] sm:text-sm text-[#B4ADC9] max-w-md md:text-right leading-relaxed">
-                Bollywood, Punjabi, Global Pop, South Indian, R&amp;B, Rock, Lo-Fi, Gym, Bhakti,
-                Desi Hip-Hop, live trending videos, and rap reality shows — every track opens full
-                audio, video &amp; synced lyrics.
+                Browse {MUSIC_COLLECTIONS.length} playlists, explore live charts or search for a song to open it in Studio.
               </p>
             </section>
 
-            {/* LIVE TRENDING IN INDIA VIDEO SONGS (dense 4x3 = 12 videos!) */}
+            <nav aria-label="Browse music" className="flex gap-2 overflow-x-auto pb-2">
+              {hubFilterChips.map(chip => (
+                <button key={chip.id} type="button" aria-pressed={hubFilter === chip.id}
+                  onClick={() => setHubFilter(chip.id)}
+                  className={cn("shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
+                    hubFilter === chip.id ? "border-[#C8FF00] bg-[#C8FF00] text-black" : "border-white/10 bg-white/5 hover:bg-white/15")}>
+                  {chip.label}
+                </button>
+              ))}
+            </nav>
+
+            {trackMatches.length > 0 && (
+              <section aria-label="Matching songs" className="space-y-3">
+                <h2 className="text-lg font-bold">Songs ({trackMatches.length})</h2>
+                <div className="grid max-h-72 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                  {trackMatches.map(track => (
+                    <button type="button" key={track.query} onClick={() => playSongQuery(track.query)}
+                      className="group flex min-w-0 items-center gap-3 rounded-xl bg-white/5 p-3 text-left hover:bg-white/10">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#C8FF00]/10 text-[#C8FF00] group-hover:bg-[#C8FF00] group-hover:text-black">
+                        <Play className="size-4 fill-current" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-bold">{track.title}</span>
+                        <span className="block truncate text-xs text-white/60">{track.artist}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* LIVE TRENDING IN INDIA VIDEO SONGS */}
             {hubFilter === "ALL" && !qNorm && (liveVideos.length > 0 || liveTopIndia.length > 0) && (
               <section className="space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-[0.16em] text-[#C8FF00]">
                     <TrendingUp className="h-4 w-4" />
-                    Trending Live Video Songs ({liveVideos.length || liveTopIndia.length})
+                    {liveVideos.length ? "Trending Live Video Songs" : "India Top Songs"} ({trendingCount})
                   </div>
                   <button
                     type="button"
@@ -779,7 +808,7 @@ function ShowsHubContent() {
 
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                   {(liveVideos.length > 0
-                    ? liveVideos.slice(0, 12).map((v) => ({
+                    ? liveVideos.slice(0, trendingLimit).map((v) => ({
                         key: v.videoId,
                         title: v.title,
                         sub: `${v.channelName} · ${v.viewsLabel}`,
@@ -788,7 +817,7 @@ function ShowsHubContent() {
                         query: v.query,
                         tag: `#${String(v.rank).padStart(2, "0")}`,
                       }))
-                    : liveTopIndia.slice(0, 12).map((t) => ({
+                    : liveTopIndia.slice(0, trendingLimit).map((t) => ({
                         key: t.id,
                         title: t.title,
                         sub: t.artist,
@@ -808,6 +837,7 @@ function ShowsHubContent() {
                         {item.img ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
+                            loading="lazy"
                             src={item.img}
                             alt={item.title}
                             className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
@@ -842,24 +872,35 @@ function ShowsHubContent() {
                     </button>
                   ))}
                 </div>
+                {trendingCount > 20 && (
+                  <button
+                    type="button"
+                    aria-expanded={showAllTrending}
+                    onClick={() => setShowAllTrending(value => !value)}
+                    className="mx-auto flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-2 text-sm font-semibold hover:border-[#C8FF00] hover:text-[#C8FF00]"
+                  >
+                    {showAllTrending ? "Show fewer songs" : `Show all ${trendingCount} songs`}
+                    <ChevronDown className={cn("size-4", showAllTrending && "rotate-180")} />
+                  </button>
+                )}
               </section>
             )}
 
             {/* DENSE SPOTIFY-STYLE CURATED PLAYLIST COLLECTIONS (4-col 2x2 cover collages!) */}
             {filteredPlaylists.length > 0 && (
-              <section className="space-y-3.5">
+              <section id="collections" className="scroll-mt-40 space-y-3.5">
                 <div className="flex items-center justify-between gap-2 px-1">
                   <div className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-[0.16em] text-[#B4ADC9]">
                     <ListMusic className="h-4 w-4 text-[#00F0FF]" />
                     Curated Playlists &amp; Collections ({filteredPlaylists.length})
                   </div>
                   <span className="font-mono text-[10px] text-[#766F8E]">
-                    {filteredPlaylists.reduce((sum, p) => sum + p.tracks.length, 0)} songs ready
+                    {filteredPlaylists.reduce((sum, p) => sum + p.tracks.length, 0)} playlist tracks
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-                  {filteredPlaylists.map((playlist) => (
+                  {visiblePlaylists.map((playlist) => (
                     <button
                       key={playlist.id}
                       type="button"
@@ -932,6 +973,21 @@ function ShowsHubContent() {
                     </button>
                   ))}
                 </div>
+                {filteredPlaylists.length > pageSize && (
+                  <nav aria-label="Playlist pages" className="flex justify-center gap-2">
+                    {Array.from({ length: Math.ceil(filteredPlaylists.length / pageSize) }, (_, index) => (
+                      <button key={index} type="button" aria-label={`Playlist page ${index + 1}`}
+                        aria-current={index === page ? "page" : undefined}
+                        onClick={() => {
+                          setBrowse({ filter, page: index });
+                          document.getElementById("collections")?.scrollIntoView();
+                        }}
+                        className={cn("size-10 rounded-full text-sm font-bold", index === page ? "bg-[#C8FF00] text-black" : "bg-white/5 hover:bg-white/15")}>
+                        {index + 1}
+                      </button>
+                    ))}
+                  </nav>
+                )}
               </section>
             )}
 

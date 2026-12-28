@@ -48,6 +48,7 @@ interface YTNamespace {
       height?: number | string;
       playerVars?: Record<string, number | string>;
       events?: {
+        onAutoplayBlocked?: () => void;
         onReady?: (e: { target: YTPlayerInstance }) => void;
         onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
         onError?: (e: { data: number }) => void;
@@ -73,7 +74,7 @@ declare global {
 
 let ytApiPromise: Promise<YTNamespace> | null = null;
 
-function loadYouTubeIframeApi(): Promise<YTNamespace> {
+export function loadYouTubeIframeApi(): Promise<YTNamespace> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("Window unavailable"));
   }
@@ -151,6 +152,7 @@ interface YouTubeAudioEngineProps {
   className?: string;
   ariaLabel?: string;
   onReady: (controller: YouTubePlayerController, durationSec: number) => void;
+  onAutoplayBlocked?: () => void;
   onPlayStateChange: (playing: boolean) => void;
   onBufferingChange?: (buffering: boolean) => void;
   onTimeUpdate: (currentSec: number, durationSec: number) => void;
@@ -169,6 +171,7 @@ export function YouTubeAudioEngine({
   className,
   ariaLabel = "Official YouTube music video player",
   onReady,
+  onAutoplayBlocked,
   onPlayStateChange,
   onBufferingChange,
   onTimeUpdate,
@@ -202,6 +205,7 @@ export function YouTubeAudioEngine({
 
   const callbacksRef = React.useRef({
     onReady,
+    onAutoplayBlocked,
     onPlayStateChange,
     onBufferingChange,
     onTimeUpdate,
@@ -213,6 +217,7 @@ export function YouTubeAudioEngine({
   });
   callbacksRef.current = {
     onReady,
+    onAutoplayBlocked,
     onPlayStateChange,
     onBufferingChange,
     onTimeUpdate,
@@ -480,6 +485,8 @@ export function YouTubeAudioEngine({
                 },
                 loadVideoById: (nextId: string) => {
                   if (cancelled || !nextId) return;
+                  desiredPlayingRef.current = true;
+                  fallbackIndexRef.current = 0;
                   activeVideoIdRef.current = nextId;
                   pendingSeekRef.current = null;
                   stopPolling();
@@ -502,6 +509,13 @@ export function YouTubeAudioEngine({
                   // Ignore
                 }
               }
+            },
+            onAutoplayBlocked: () => {
+              if (cancelled || !desiredPlayingRef.current) return;
+              desiredPlayingRef.current = false;
+              callbacksRef.current.onBufferingChange?.(false);
+              callbacksRef.current.onPlayStateChange(false);
+              callbacksRef.current.onAutoplayBlocked?.();
             },
             onStateChange: (e) => {
               if (cancelled) return;
@@ -655,10 +669,10 @@ export function YouTubeAudioEngine({
     desiredPlayingRef.current = autoPlayRef.current;
     callbacksRef.current.onBufferingChange?.(true);
     try {
+      playerRef.current.loadVideoById(videoId);
       if (autoPlayRef.current) {
-        playerRef.current.loadVideoById(videoId);
+        playerRef.current.playVideo();
       } else {
-        playerRef.current.loadVideoById(videoId);
         playerRef.current.pauseVideo();
       }
     } catch {
