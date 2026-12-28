@@ -417,7 +417,7 @@ export function loadSlangDictionary(): SlangDictionaryEntry[] {
 }
 
 export function lookupLocalSlang(term: string): SlangDictionaryEntry | null {
-  const norm = term.toLowerCase().replace(/[^a-z0-9\u0900-\u097f\s]/g, "").trim();
+  const norm = term.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, "").trim();
   if (!norm) return null;
   const dict = loadSlangDictionary();
   return dict.find((d) => d.normalized === norm) ?? null;

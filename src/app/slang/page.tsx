@@ -13,6 +13,7 @@ import {
   saveSlangEntry,
   type SlangDictionaryEntry,
 } from "@/lib/storage/musiroc-store";
+import { useChartSongs } from "@/lib/shows/use-chart-songs";
 import { cn } from "@/lib/utils";
 
 const CATEGORIES: { id: "all" | SlangDictionaryEntry["category"]; label: string }[] = [
@@ -48,15 +49,35 @@ export default function SlangDictionaryPage() {
     });
   }, [entries, cat, search]);
 
-  const handleLookupNewTerm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const term = newTerm.trim();
+  const chart = useChartSongs();
+  const chartWords = React.useMemo(() => {
+    if (!chart) return [];
+    const songs = [...(chart.chartTracks ?? chart.tracks), ...chart.mostPlayed,
+      ...chart.trendingVideos.map(v => ({ title: v.title.split(/[|(\[]/)[0], artist: "", query: v.query }))];
+    const known = new Map(entries.map(entry => [entry.normalized, entry]));
+    const seen = new Set<string>();
+    const ignore = /^(the|from|and|song|official|music|with|feat|video|audio|lyrical|full|new|for|hai|mein|ki|ka|ke|you|your|this|that|remix|version|single|visualizer|teaser|trailer|movie|lyrics|love|out|now)$/i;
+    return songs.flatMap(song => {
+      const tokens = song.title.replace(/\([^)]*\)/g, " ").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+      const choices = tokens.filter(t => !ignore.test(t) && !seen.has(t.toLowerCase()) &&
+        (known.has(t.toLowerCase()) || (t.length >= 4 && t.length <= 30 && /\p{L}/u.test(t))));
+      const term = choices.find(t => known.has(t.toLowerCase())) ?? choices[0];
+      if (!term) return [];
+      const key = term.toLowerCase();
+      seen.add(key);
+      return [{ song, term, entry: known.get(key) }];
+    }).sort((a, b) => Number(!!b.entry) - Number(!!a.entry)).slice(0, 12);
+  }, [chart, entries]);
+
+  const decode = async (term: string, title = "", artist = "") => {
     if (!term) return;
     setLookupError("");
+    setCat("all");
 
     const existing = lookupLocalSlang(term);
     if (existing) {
       setSearch(existing.term);
+      document.getElementById("definitions")?.scrollIntoView({ block: "start" });
       setNewTerm("");
       return;
     }
@@ -66,13 +87,14 @@ export default function SlangDictionaryPage() {
       const res = await fetch("/api/slang/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ term }),
+        body: JSON.stringify({ term, contextBar: title.slice(0, 400), artist: artist.slice(0, 120) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Lookup unavailable.");
       const updated = saveSlangEntry(data as SlangDictionaryEntry);
       setEntries(updated);
       setSearch(term);
+      document.getElementById("definitions")?.scrollIntoView({ block: "start" });
       setNewTerm("");
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : "Could not decode term right now.");
@@ -117,13 +139,12 @@ export default function SlangDictionaryPage() {
               SLANG DICTIONARY.
             </h1>
             <p className="mt-1.5 text-sm text-[#B4ADC9] max-w-xl">
-              Every dotted-underlined word in MUSIROC lyrics pulls from this cached dictionary —
-              ask AI once and it stays instant forever.
+              Explore words from current song titles or decode a term and save it on this device.
             </p>
           </div>
 
           {/* Ask AI to add & cache any new slang term */}
-          <form onSubmit={handleLookupNewTerm} className="flex items-center gap-2 w-full lg:w-auto">
+          <form onSubmit={e => { e.preventDefault(); void decode(newTerm.trim()); }} className="flex items-center gap-2 w-full lg:w-auto">
             <input
               type="text"
               value={newTerm}
@@ -148,6 +169,26 @@ export default function SlangDictionaryPage() {
 
         {lookupError && (
           <p className="font-mono text-xs text-[#FF8AC2]">{lookupError}</p>
+        )}
+
+        {chartWords.length > 0 && (
+          <section className="space-y-3" aria-label="Words from trending songs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-bold">Words on the charts</h2>
+              <span className="font-mono text-xs text-[#65EDFF]">India / updated {new Date(chart!.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+            </div>
+            <div className="flex snap-x gap-3 overflow-x-auto pb-2">
+              {chartWords.map(({term, song, entry}) => (
+                <article key={term} className="flex w-60 shrink-0 snap-start flex-col gap-2 rounded-2xl border border-white/10 bg-gradient-to-br from-cyan-400/10 to-violet-500/10 p-4">
+                  <h3 className="truncate text-lg font-bold text-[#C8FF00]">{term}</h3>
+                  <Link className="truncate text-xs text-white/65 hover:text-white" href={`/?q=${encodeURIComponent(song.query)}`}>{song.title}</Link>
+                  {entry && <p className="line-clamp-3 text-xs text-white/80">{entry.meaning}</p>}
+                  <button type="button" disabled={lookingUp} className="mt-auto self-start rounded-full bg-white/10 px-3 py-1.5 text-xs hover:bg-white/20 disabled:opacity-50"
+                    onClick={() => void decode(term, song.title, song.artist)}>{entry ? "Show definition" : "Decode word"}</button>
+                </article>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Filter Bar */}
@@ -183,7 +224,7 @@ export default function SlangDictionaryPage() {
         </div>
 
         {/* Dictionary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div id="definitions" className="grid scroll-mt-36 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((item) => (
             <article
               key={item.normalized}

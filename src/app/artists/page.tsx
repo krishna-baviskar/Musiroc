@@ -7,6 +7,7 @@ import { MusirocLogo } from "@/components/brand/musiroc-logo";
 import { FloatingDock } from "@/components/navigation/floating-dock";
 import { VibeBackdrop } from "@/components/studio/vibe-backdrop";
 import { DEFAULT_VIBE_PALETTE } from "@/lib/vibe/color-extractor";
+import { loadPlayHistory } from "@/lib/storage/musiroc-store";
 import type { ArtistProfileData } from "@/app/api/artists/profile/route";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +24,14 @@ export default function ArtistsVersusPage() {
   // Single artist profile state
   const [singleQuery, setSingleQuery] = React.useState("Seedhe Maut");
   const [singleProfile, setSingleProfile] = React.useState<ArtistProfileData | null>(null);
+  const [plays, setPlays] = React.useState<Record<string, number>>({});
+  const [songFilter, setSongFilter] = React.useState("");
+  const [songLimit, setSongLimit] = React.useState(24);
+  const [newest, setNewest] = React.useState(false);
+  const songs = (singleProfile?.topSongs ?? []).filter(song =>
+    [song.title, song.artist, song.album, song.releaseYear].join(" ").toLowerCase().includes(songFilter.trim().toLowerCase())
+  );
+  if (newest) songs.sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
   const [loadingSingle, setLoadingSingle] = React.useState(false);
 
   // Versus mode state
@@ -69,7 +78,23 @@ export default function ArtistsVersusPage() {
     setLoadingSingle(true);
     try {
       const res = await fetchProfile(name.trim());
-      setSingleProfile(res);
+      setSongFilter("");
+      setSongLimit(24);
+      const history = loadPlayHistory().filter(item =>
+        [item.artist, ...item.artist.split(/,|&|\bfeat\.?\s/i)].some(credit =>
+          credit.trim().toLowerCase() === res.artist.toLowerCase()));
+      const counts: Record<string, number> = {};
+      const tracks = new Map(res.topSongs.map(song => [song.title.toLowerCase(), song]));
+      for (const item of history) {
+        const key = item.title.toLowerCase();
+        counts[key] = (counts[key] ?? 0) + item.playCount;
+        if (!tracks.has(key)) tracks.set(key, {
+          id: "history-" + item.id, title: item.title, artist: item.artist,
+          album: item.album ?? null, artworkUrl: item.artworkUrl ?? null, releaseYear: null,
+        });
+      }
+      setPlays(counts);
+      setSingleProfile({ ...res, topSongs: [...tracks.values()] });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load artist.");
     } finally {
@@ -268,7 +293,7 @@ export default function ArtistsVersusPage() {
                     )}
                     <div className="min-w-0">
                       <div className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-extrabold text-[#C8FF00] truncate">
-                        {profileA.artist}
+                        <button type="button" className="hover:underline" onClick={() => { setMode("profile"); setSingleQuery(profileA.artist); void runSingle(profileA.artist); }}>{profileA.artist}</button>
                       </div>
                       <div className="font-mono text-[10px] text-[#B4ADC9]">
                         {profileA.stats.totalBarsAnalyzed} bars · {profileA.stats.analyzedTrackCount} tracks
@@ -279,7 +304,7 @@ export default function ArtistsVersusPage() {
                   <div className="flex items-center justify-end gap-3.5 min-w-0 text-right">
                     <div className="min-w-0">
                       <div className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-extrabold text-[#FF2E93] truncate">
-                        {profileB.artist}
+                        <button type="button" className="hover:underline" onClick={() => { setMode("profile"); setSingleQuery(profileB.artist); void runSingle(profileB.artist); }}>{profileB.artist}</button>
                       </div>
                       <div className="font-mono text-[10px] text-[#B4ADC9]">
                         {profileB.stats.totalBarsAnalyzed} bars · {profileB.stats.analyzedTrackCount} tracks
@@ -395,7 +420,7 @@ export default function ArtistsVersusPage() {
                 type="text"
                 value={singleQuery}
                 onChange={(e) => setSingleQuery(e.target.value)}
-                placeholder="Search any rapper (Seedhe Maut, KR$NA, Kendrick)..."
+                placeholder="Search any singer, band or rapper"
                 className="flex-1 bg-transparent text-sm font-bold text-white placeholder:text-[#766F8E] focus:outline-none"
               />
               <button
@@ -450,9 +475,16 @@ export default function ArtistsVersusPage() {
                   </div>
                 </div>
 
-                {/* Top Songs Grid */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-xl font-bold">Songs <span className="text-[#C8FF00]">{songs.length}</span></h2>
+                  <input aria-label="Search discography" value={songFilter} onChange={e => { setSongFilter(e.target.value); setSongLimit(24); }}
+                    placeholder="Song, album, year or collaborator" className="min-w-48 flex-1 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm focus:border-[#C8FF00] focus:outline-none" />
+                  <button type="button" aria-pressed={newest} onClick={() => setNewest(v => !v)}
+                    className="rounded-full border border-white/15 px-4 py-2 text-sm aria-pressed:text-[#C8FF00]">Newest first</button>
+                </div>
+                {!songs.length && <p role="status">{songFilter ? "No songs match this filter." : "No catalog tracks available for this artist."}</p>}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {singleProfile.topSongs.map((song) => (
+                  {songs.slice(0, songLimit).map((song) => (
                     <Link
                       key={song.id}
                       href={`/?q=${encodeURIComponent(`${song.title} ${song.artist}`)}`}
@@ -461,6 +493,7 @@ export default function ArtistsVersusPage() {
                       {song.artworkUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
+                          loading="lazy"
                           src={song.artworkUrl}
                           alt={song.title}
                           className="h-14 w-14 rounded-xl object-cover shrink-0"
@@ -475,7 +508,7 @@ export default function ArtistsVersusPage() {
                           {song.title}
                         </div>
                         <div className="text-xs text-[#B4ADC9] truncate">
-                          {song.album || song.artist}
+                          {[song.album || song.artist, song.releaseYear, plays[song.title.toLowerCase()] && `${plays[song.title.toLowerCase()]} plays`].filter(Boolean).join(" / ")}
                         </div>
                       </div>
                       <span className="h-9 w-9 rounded-full bg-[#C8FF00]/15 group-hover:bg-[#C8FF00] text-[#C8FF00] group-hover:text-[#06040D] inline-flex items-center justify-center shrink-0 transition-colors">
@@ -484,6 +517,8 @@ export default function ArtistsVersusPage() {
                     </Link>
                   ))}
                 </div>
+                {songs.length > songLimit && <button type="button" onClick={() => setSongLimit(n => n + 24)}
+                  className="mx-auto block rounded-full bg-[#C8FF00] px-5 py-2 text-sm font-bold text-black">Show more songs ({songs.length - songLimit} left)</button>}
               </section>
             ) : null}
           </div>

@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const body = slangReqSchema.parse(await request.json());
     const normalized = body.term
       .toLowerCase()
-      .replace(/[^a-z0-9\u0900-\u097f\s]/g, "")
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
       .trim();
 
     const result = await callTaskLlmJson({

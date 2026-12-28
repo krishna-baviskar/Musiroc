@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { ArtistCredits } from "@/components/artist-credits";
 import * as React from "react";
 import {
-  ChevronDown,
+  X,
   ExternalLink,
   ListVideo,
   Loader2,
@@ -439,19 +440,11 @@ export function KaraokeOverlay({
             {subtitleLabel}
           </div>
           <div className="font-[family-name:var(--font-display)] text-base sm:text-xl font-extrabold text-white truncate">
-            {songTitle} <span className="text-white/55 font-normal">· {artist}</span>
+            {songTitle} <span className="text-white/55 font-normal">· <ArtistCredits artist={artist} /></span>
           </div>
         </div>
 
         <div className="flex w-full items-center justify-center gap-1 sm:w-auto sm:gap-2 sm:pr-3">
-          <Link
-            href="/shows"
-            title="Browse Shows and playlists"
-            aria-label="Open Shows and playlists"
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-[#C8FF00]/60 bg-[#C8FF00]/15 text-[#C8FF00] transition-colors hover:bg-[#C8FF00]/30 focus-visible:ring-2 focus-visible:ring-[#C8FF00] active:scale-95"
-          >
-            <Music className="size-4" />
-          </Link>
           <div
             role="group"
             aria-label="Karaoke viewing mode"
@@ -494,15 +487,22 @@ export function KaraokeOverlay({
             })}
           </div>
 
+          <Link
+            href="/shows"
+            title="Browse Shows and playlists"
+            aria-label="Open Shows and playlists"
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-[#C8FF00]/60 bg-[#C8FF00]/15 text-[#C8FF00] transition-colors hover:bg-[#C8FF00]/30 focus-visible:ring-2 focus-visible:ring-[#C8FF00] active:scale-95"
+          >
+            <Music className="size-4" />
+          </Link>
           <button
             type="button"
             onClick={onClose}
             aria-label="Exit Karaoke Mode"
-            className="h-10 px-3 sm:px-3.5 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md text-xs font-mono text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            title="Exit Karaoke Mode (F)"
+            className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white"
           >
-            <ChevronDown className="h-4 w-4" />
-            <span className="hidden sm:inline">Exit (F)</span>
-            <span className="sm:hidden">Exit</span>
+            <X className="size-4" aria-hidden="true" />
           </button>
         </div>
       </div>

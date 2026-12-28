@@ -1,5 +1,6 @@
 "use client";
 
+import { SongArcade } from "@/components/song-arcade";
 import * as React from "react";
 import Link from "next/link";
 import { Check, Flame, Gamepad2, RotateCcw, Share2, Trophy, X } from "lucide-react";
@@ -337,7 +338,8 @@ export default function GuessTheBarPage() {
       </header>
 
       <main className="relative z-10 max-w-[780px] mx-auto px-4 sm:px-6 pt-8 space-y-6">
-        <div className="text-center space-y-2">
+        <SongArcade />
+        <div id="daily" className="scroll-mt-24 border-t border-white/10 pt-6 text-center space-y-2">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-[#C8FF00] text-[#06040D] px-3.5 py-1 font-mono text-[10px] font-extrabold uppercase tracking-widest -rotate-1">
             <Gamepad2 className="h-3.5 w-3.5" />
             {practiceMode ? "Unlimited Practice" : `Daily Challenge · ${getTodayDateKey()}`}

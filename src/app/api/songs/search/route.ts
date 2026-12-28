@@ -60,7 +60,7 @@ function norm(s: string): string {
   return s
     .toLowerCase()
     .replace(/\$/g, "s")
-    .replace(/[^a-z0-9\u0900-\u097f]+/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
 

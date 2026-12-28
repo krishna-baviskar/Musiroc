@@ -23,6 +23,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { ArtistCredits } from "@/components/artist-credits";
 import { MusirocLogo } from "@/components/brand/musiroc-logo";
 import { FloatingDock } from "@/components/navigation/floating-dock";
 import { VibeBackdrop } from "@/components/studio/vibe-backdrop";
@@ -44,7 +45,8 @@ import type {
   TopIndiaTrack,
   TrendingMusicVideo,
 } from "@/app/api/songs/top-india/route";
-import type { PlayableSongResult } from "@/app/api/songs/search/route";
+import type { ArtistProfileData } from "@/app/api/artists/profile/route";
+import type { ArtistMatchResult, PlayableSongResult } from "@/app/api/songs/search/route";
 import { cn } from "@/lib/utils";
 
 const BADGE_TONE_CLASSES: Record<ShowArtistEntry["badgeTone"], string> = {
@@ -54,6 +56,15 @@ const BADGE_TONE_CLASSES: Record<ShowArtistEntry["badgeTone"], string> = {
   violet: "bg-[#A855F7] text-white",
   amber: "bg-[#FF9500] text-[#06040D]",
 };
+
+function searchKey(text: string) {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+
+function matchesSearch(text: string, query: string) {
+  const key = searchKey(text);
+  return searchKey(query).split(" ").every(word => key.includes(word));
+}
 
 function ShowsHubContent() {
   const router = useRouter();
@@ -140,7 +151,7 @@ function ShowsHubContent() {
   }, [loadTrending]);
 
   // Live catalog tracks loaded for Level 3 (when inspecting a specific artist inside a season)
-  const [liveTracks, setLiveTracks] = React.useState<PlayableSongResult[]>([]);
+  const [liveTracks, setLiveTracks] = React.useState<ArtistProfileData["topSongs"]>([]);
   const [loadingLiveTracks, setLoadingLiveTracks] = React.useState(false);
 
   const selectedPlaylist: MusicCollectionPlaylist | null = React.useMemo(
@@ -169,57 +180,17 @@ function ShowsHubContent() {
     setLiveTracks([]);
 
     const queryName = selectedArtist.name.replace(/\s*\([^)]*\)/g, "").trim();
-    const showHint =
-      selectedSeason?.showFamily === "MTV Hustle"
-        ? "Hustle"
-        : selectedSeason?.showFamily === "Legacy"
-        ? "Legacy"
-        : "Red Bull 64 Bars";
-
-    Promise.all([
-      fetch("/api/songs/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: `${queryName} ${showHint}` }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null),
-      fetch("/api/songs/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: queryName }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null),
-    ])
-      .then(([showData, artistData]) => {
-        if (!active) return;
-        const seen = new Set<string>();
-        const merged: PlayableSongResult[] = [];
-        const targetNorm = queryName.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-        const pushAll = (list: PlayableSongResult[], preferIndian: boolean) => {
-          for (const s of list) {
-            const key = `${s.title.toLowerCase()}::${s.artist.toLowerCase()}`;
-            if (seen.has(key)) continue;
-            const hay = `${s.title} ${s.artist} ${s.album ?? ""}`.toLowerCase();
-            if (
-              preferIndian &&
-              !hay.includes(targetNorm) &&
-              !hay.includes("hustle") &&
-              !hay.includes("64 bars") &&
-              !hay.includes("legacy")
-            ) {
-              continue;
-            }
-            seen.add(key);
-            merged.push(s);
-          }
-        };
-
-        pushAll(Array.isArray(showData?.songs) ? showData.songs : [], false);
-        pushAll(Array.isArray(artistData?.songs) ? artistData.songs : [], true);
-        setLiveTracks(merged.slice(0, 12));
+    const controller = new AbortController();
+    fetch("/api/artists/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ artist: queryName, catalogOnly: true }),
+      signal: controller.signal,
+    })
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (!active || !Array.isArray(data?.topSongs)) return;
+        setLiveTracks(data.topSongs);
       })
       .catch(() => {
         // Keep curated season tracks visible even if live catalog fails
@@ -230,8 +201,9 @@ function ShowsHubContent() {
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [selectedArtist, selectedSeason]);
+  }, [selectedArtist]);
 
   const openSeason = (id: string | null) => {
     setFilterText("");
@@ -256,6 +228,43 @@ function ShowsHubContent() {
 
   const qNorm = filterText.trim().toLowerCase();
 
+  const catalogQuery = qNorm;
+  const [suggestionsOpen, setSuggestionsOpen] = React.useState(false);
+  const [catalog, setCatalog] = React.useState<{
+    query: string;
+    songs: PlayableSongResult[];
+    artists: ArtistMatchResult[];
+    failed: boolean;
+  } | null>(null);
+  const searching = Boolean(catalogQuery && catalog?.query !== catalogQuery);
+  const searchFailed = catalog?.query === catalogQuery && catalog.failed;
+
+  React.useEffect(() => {
+    if (!catalogQuery) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/songs/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({ query: catalogQuery }),
+        });
+        if (!res.ok) throw new Error("Catalog unavailable");
+        const data = await res.json();
+        if (!Array.isArray(data.songs)) throw new Error("Missing catalog results");
+        if (!controller.signal.aborted) {
+          setCatalog({ query: catalogQuery, songs: data.songs, artists: data.artists ?? [], failed: false });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setCatalog({ query: catalogQuery, songs: [], artists: [], failed: true });
+        }
+      }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [catalogQuery]);
+
   const filteredPlaylists = React.useMemo(() => {
     if (hubFilter === "SHOWS") return [];
     return MUSIC_COLLECTIONS.filter((p) => {
@@ -275,7 +284,7 @@ function ShowsHubContent() {
       ]
         .join(" ")
         .toLowerCase();
-      return hay.includes(qNorm);
+      return matchesSearch(hay, qNorm);
     });
   }, [hubFilter, qNorm]);
 
@@ -288,12 +297,30 @@ function ShowsHubContent() {
     [filteredPlaylists, page]
   );
   const trackMatches = React.useMemo(() => {
-    if (!qNorm) return [];
-    const matches = filteredPlaylists.flatMap(p => p.tracks)
-      .filter(t => (t.title + " " + t.artist).toLowerCase().includes(qNorm))
-      .sort((a, b) => Number(b.title.toLowerCase().startsWith(qNorm)) - Number(a.title.toLowerCase().startsWith(qNorm)));
-    return Array.from(new Map(matches.map(t => [t.query.toLowerCase(), t])).values());
-  }, [qNorm, filteredPlaylists]);
+    if (!catalogQuery) return [];
+    const local = MUSIC_COLLECTIONS.flatMap(p => p.tracks);
+    const chart = [
+      ...liveTopIndia,
+      ...liveVideos.map(v => ({ title: v.title, artist: v.channelName, query: v.query })),
+    ];
+    const matches = [...local, ...chart]
+      .filter(t => matchesSearch(t.title + " " + t.artist, catalogQuery));
+    const remote = catalog?.query === catalogQuery ? catalog.songs.map(song => ({
+      ...song,
+      query: (song.title + " " + song.artist).trim().slice(0, 160),
+    })) : [];
+    const unique = new Map<string, { title: string; artist: string; query: string } & Partial<PlayableSongResult>>();
+    for (const song of [...remote, ...matches]) {
+      const key = searchKey(song.title + " " + song.artist);
+      if (!unique.has(key)) unique.set(key, song);
+    }
+    const rank = (title: string) => {
+      const name = searchKey(title);
+      const term = searchKey(catalogQuery);
+      return name === term ? 2 : Number(name.startsWith(term));
+    };
+    return Array.from(unique.values()).sort((a, b) => rank(b.title) - rank(a.title));
+  }, [catalogQuery, catalog, liveVideos, liveTopIndia]);
 
   React.useEffect(() => {
     if (seasonId) return;
@@ -337,7 +364,7 @@ function ShowsHubContent() {
       ]
         .join(" ")
         .toLowerCase();
-      return hay.includes(qNorm);
+      return matchesSearch(hay, qNorm);
     });
   }, [hubFilter, familyFilter, qNorm]);
 
@@ -345,7 +372,7 @@ function ShowsHubContent() {
     if (!selectedPlaylist) return [];
     if (!qNorm) return selectedPlaylist.tracks;
     return selectedPlaylist.tracks.filter((t) =>
-      `${t.title} ${t.artist} ${t.vibe ?? ""} ${t.year ?? ""}`.toLowerCase().includes(qNorm)
+      matchesSearch(`${t.title} ${t.artist} ${t.vibe ?? ""} ${t.year ?? ""}`, qNorm)
     );
   }, [selectedPlaylist, qNorm]);
 
@@ -356,12 +383,107 @@ function ShowsHubContent() {
       const hay = `${a.name} ${a.badge} ${a.city} ${a.squad ?? ""} ${a.style} ${a.tracks
         .map((t) => t.title)
         .join(" ")}`.toLowerCase();
-      return hay.includes(qNorm);
+      return matchesSearch(hay, qNorm);
     });
   }, [selectedSeason, qNorm]);
 
+  const artistNames = React.useMemo(() => {
+    if (!catalogQuery) return [];
+    const names = new Map<string, string>();
+    const remote = catalog?.query === catalogQuery ? catalog.artists : [];
+    for (const { name } of remote) names.set(searchKey(name), name);
+    for (const song of trackMatches) {
+      for (const name of song.artist.split(/,|&|\bfeat\.?\s/i).map(s => s.trim())) {
+        if (name && matchesSearch(name, catalogQuery)) names.set(searchKey(name), name);
+      }
+    }
+    return [...names.values()].slice(0, 8);
+  }, [catalog, catalogQuery, trackMatches]);
+
+  React.useEffect(() => {
+    if (!suggestionsOpen) return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Element && !event.target.closest("[data-shows-search]")) {
+        setSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [suggestionsOpen]);
+
+  const searchBox = (
+    <div data-shows-search className="relative w-full" onKeyDown={e => {
+      if (e.key === "Escape") setSuggestionsOpen(false);
+    }}>
+      <Search className="pointer-events-none absolute left-4 top-3 size-4 text-[#B4ADC9]" />
+      <input
+        type="text" maxLength={160} value={filterText} autoComplete="off"
+        onClick={() => setSuggestionsOpen(true)}
+        onFocus={() => { setSuggestionsOpen(true); setFilterOpen(false); }}
+        onChange={e => { setFilterText(e.target.value); setSuggestionsOpen(true); }}
+        onKeyDown={e => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            if (trackMatches[0]) playSongQuery(trackMatches[0].query);
+            else if (artistNames[0]) router.push("/artists?artist=" + encodeURIComponent(artistNames[0]));
+          }
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            e.currentTarget.parentElement?.querySelector<HTMLElement>("[data-suggestions] a, [data-suggestions] button")?.focus();
+          }
+        }}
+        placeholder="Search songs, artists, playlists and shows"
+        aria-label="Search songs, artists, playlists and shows"
+        className="h-10 w-full rounded-full border border-white/15 bg-[#201c2d] pl-11 pr-9 text-sm text-white outline-none placeholder:text-white/50 focus:border-[#C8FF00]"
+      />
+      {filterText && <button type="button" aria-label="Clear search" onClick={() => setFilterText("")} className="absolute right-2 top-2 grid size-6 place-items-center text-white/60 hover:text-white"><X className="size-4" /></button>}
+      {suggestionsOpen && catalogQuery && (
+        <div data-suggestions className="absolute inset-x-0 top-full z-50 mt-2 max-h-[min(65dvh,30rem)] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#100c1c]/95 p-2 shadow-2xl backdrop-blur-xl">
+          {artistNames.length > 0 && (
+            <div className="space-y-2 border-b border-white/10 px-2 pb-3 pt-1">
+              <h3 className="font-mono text-[11px] uppercase tracking-widest text-[#60eeff]">Artists &middot; Open profiles &amp; stats</h3>
+              <div className="flex flex-wrap gap-2">
+                {artistNames.map(name => <Link key={name} href={`/artists?artist=${encodeURIComponent(name)}`} className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-bold hover:border-[#C8FF00]"><Mic2 className="size-3 text-[#C8FF00]" />{name}</Link>)}
+              </div>
+            </div>
+          )}
+          {trackMatches.length > 0 && <h3 className="p-2 font-mono text-[11px] uppercase tracking-widest text-[#C8FF00]">Tracks ({trackMatches.length}) &middot; Tap to play</h3>}
+          {trackMatches.map(track => {
+            const art = track.artworkUrl || artworkMap[track.query];
+            return (
+              <div key={searchKey(track.title + " " + track.artist)} className="group flex items-center gap-3 rounded-xl p-2 hover:bg-white/10">
+                <button type="button" aria-label={`Play ${track.title}`} onClick={() => playSongQuery(track.query)} className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-white/10">
+                  {art ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img alt="" loading="lazy" src={art} className="size-full object-cover" />
+                  ) : <Disc3 className="size-5 text-[#C8FF00]" />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <button type="button" onClick={() => playSongQuery(track.query)} className="flex w-full items-center gap-2 text-left text-sm font-bold">
+                    <span className="truncate">{track.title}</span>
+                    {track.hasSyncedLyrics && <span className="rounded-full bg-cyan-400/15 px-2 py-0.5 text-[9px] text-cyan-300">SYNCED</span>}
+                  </button>
+                  <div className="truncate text-xs text-white/60">
+                    <ArtistCredits artist={track.artist} />
+                    {track.album && " · " + track.album}
+                  </div>
+                </div>
+                <button type="button" aria-label={`Play ${track.title} by ${track.artist}`} onClick={() => playSongQuery(track.query)} className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 group-hover:bg-[#C8FF00] group-hover:text-black"><Play className="size-3 fill-current" /></button>
+              </div>
+            );
+          })}
+          {searching && <p role="status" className="p-3 text-xs text-white/60">Searching...</p>}
+          {!searching && !trackMatches.length && !artistNames.length && <p role="status" className="p-3 text-xs text-white/60">{searchFailed ? "Catalog unavailable" : "No matching tracks or artists"}</p>}
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="relative min-h-screen text-[#F7F6FF] overflow-x-hidden pb-28">
+    <div className="relative min-h-screen text-[#F7F6FF] overflow-x-clip pb-28">
       <VibeBackdrop palette={DEFAULT_VIBE_PALETTE} isPlaying={false} energyLevel={0.5} />
 
       {/* FLOATING TOP BAR (with integrated search bar & filter button) */}
@@ -372,34 +494,7 @@ function ShowsHubContent() {
               <MusirocLogo />
             </Link>
 
-            {/* Navbar Search Bar (desktop inline) */}
-            <div className="relative hidden md:flex items-center flex-1 min-w-0 max-w-lg mx-1">
-              <Search className="h-4 w-4 text-[#C8FF00] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder={
-                  selectedPlaylist
-                    ? `Filter tracks in ${selectedPlaylist.title}...`
-                    : selectedSeason
-                      ? `Filter artists or songs in ${selectedSeason.seasonNumber}...`
-                      : "Search playlists, songs, moods, artists, or shows..."
-                }
-                aria-label="Filter playlists, collections, songs, or shows"
-                className="w-full h-9 rounded-full bg-black/35 border border-white/14 pl-10 pr-8 text-xs sm:text-sm text-white placeholder:text-[#8E87A8] focus:border-[#C8FF00] focus:bg-black/50 focus:outline-none transition-colors"
-              />
-              {filterText && (
-                <button
-                  type="button"
-                  onClick={() => setFilterText("")}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-white/10 hover:bg-white/20 text-[#D6D0E8] hover:text-white inline-flex items-center justify-center cursor-pointer"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
+            <div className="hidden min-w-0 flex-1 md:block md:max-w-xl">{searchBox}</div>
 
             {/* Right controls: Filter Section Button + Compact Breadcrumb */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
@@ -486,32 +581,7 @@ function ShowsHubContent() {
             </div>
           </div>
 
-          {/* Mobile Search Bar Row (< md) */}
-          <div className="relative md:hidden">
-            <Search className="h-4 w-4 text-[#C8FF00] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder={
-                selectedPlaylist
-                  ? `Filter tracks in ${selectedPlaylist.title}...`
-                  : "Search playlists, songs, moods, artists, or shows..."
-              }
-              aria-label="Filter playlists, collections, songs, or shows"
-              className="w-full h-10 rounded-full liquid-glass pl-10 pr-9 text-xs text-white placeholder:text-[#8E87A8] focus:border-[#C8FF00] focus:outline-none"
-            />
-            {filterText && (
-              <button
-                type="button"
-                onClick={() => setFilterText("")}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 h-6 w-6 rounded-full bg-white/10 text-white inline-flex items-center justify-center cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+          <div className="md:hidden">{searchBox}</div>
 
           {/* Filter Section Dropdown Panel */}
           {filterOpen && (
@@ -696,19 +766,13 @@ function ShowsHubContent() {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => playSongQuery(track.query)}
-                    className="flex-1 min-w-0 text-left cursor-pointer"
-                  >
-                    <div className="text-sm sm:text-base font-bold text-white group-hover:text-[#C8FF00] transition-colors truncate">
-                      {track.title}
+                  <div className="min-w-0 flex-1">
+                    <button type="button" onClick={() => playSongQuery(track.query)} className="block w-full truncate text-left text-sm font-bold hover:text-[#C8FF00] sm:text-base">{track.title}</button>
+                    <div className="truncate text-xs text-[#B4ADC9]">
+                      <ArtistCredits artist={track.artist} />
+                      {track.year && " · " + track.year}
                     </div>
-                    <div className="text-xs text-[#B4ADC9] truncate">
-                      {track.artist}
-                      {track.year ? ` · ${track.year}` : ""}
-                    </div>
-                  </button>
+                  </div>
 
                   {track.vibe && (
                     <span className="hidden sm:inline rounded-full bg-white/[0.07] border border-white/10 px-2.5 py-0.5 font-mono text-[10px] text-[#D6D0E8] shrink-0">
@@ -767,21 +831,32 @@ function ShowsHubContent() {
               ))}
             </nav>
 
+            {searching && (
+              <p role="status" className="flex items-center gap-2 text-sm text-white/70">
+                <Loader2 className="size-4 animate-spin" /> Searching the song catalog...
+              </p>
+            )}
+            {searchFailed && (
+              <div role="alert" className="flex items-center gap-3 text-sm text-white/75">
+                Song search is temporarily unavailable.
+                <button type="button" className="text-[#C8FF00]" onClick={() => setFilterText("")}>Clear search</button>
+              </div>
+            )}
             {trackMatches.length > 0 && (
               <section aria-label="Matching songs" className="space-y-3">
                 <h2 className="text-lg font-bold">Songs ({trackMatches.length})</h2>
                 <div className="grid max-h-72 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
                   {trackMatches.map(track => (
-                    <button type="button" key={track.query} onClick={() => playSongQuery(track.query)}
+                    <div key={searchKey(track.title + " " + track.artist)}
                       className="group flex min-w-0 items-center gap-3 rounded-xl bg-white/5 p-3 text-left hover:bg-white/10">
-                      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#C8FF00]/10 text-[#C8FF00] group-hover:bg-[#C8FF00] group-hover:text-black">
+                      <button type="button" aria-label={`Play ${track.title}`} onClick={() => playSongQuery(track.query)} className="grid size-9 shrink-0 place-items-center rounded-full bg-[#C8FF00]/10 text-[#C8FF00] group-hover:bg-[#C8FF00] group-hover:text-black">
                         <Play className="size-4 fill-current" />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-bold">{track.title}</span>
-                        <span className="block truncate text-xs text-white/60">{track.artist}</span>
-                      </span>
-                    </button>
+                      </button>
+                      <div className="min-w-0">
+                        <button type="button" onClick={() => playSongQuery(track.query)} className="block max-w-full truncate text-sm font-bold">{track.title}</button>
+                        <div className="truncate text-xs text-white/60"><ArtistCredits artist={track.artist} /></div>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </section>
@@ -1096,10 +1171,10 @@ function ShowsHubContent() {
               </section>
             )}
 
-            {filteredPlaylists.length === 0 && filteredSeasons.length === 0 && (
+            {!searching && !searchFailed && !trackMatches.length && !artistNames.length && !filteredPlaylists.length && !filteredSeasons.length && (
               <div className="rounded-3xl liquid-glass p-10 text-center space-y-2">
                 <p className="text-sm text-[#B4ADC9]">
-                  No playlist, collection, or show matched &ldquo;{filterText}&rdquo;.
+                  No song, playlist, or show matched &ldquo;{filterText}&rdquo;.
                 </p>
                 <button
                   type="button"
@@ -1227,7 +1302,8 @@ function ShowsHubContent() {
                   <Search className="h-3.5 w-3.5 text-[#766F8E] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
-                    value={filterText}
+                    maxLength={160}
+                value={filterText}
                     onChange={(e) => setFilterText(e.target.value)}
                     placeholder="Filter artists or songs..."
                     aria-label="Filter contestants in season"
@@ -1316,7 +1392,7 @@ function ShowsHubContent() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#00F0FF]/15 hover:bg-[#00F0FF] text-[#7CF7FF] hover:text-[#06040D] border border-[#00F0FF]/50 px-4 py-1.5 font-mono text-xs font-extrabold transition-colors"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Open Artist Stats &amp; Versus →
+                All songs &amp; artist stats →
               </Link>
             </div>
 
@@ -1342,7 +1418,7 @@ function ShowsHubContent() {
               </div>
 
               <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-                {selectedArtist.name}
+                <ArtistCredits artist={selectedArtist.name.replace(/\s*\([^)]*\)/g, "").trim()} />
               </h1>
               <p className="mt-2 text-sm text-[#E8E4F8]">
                 {selectedArtist.style} · {selectedArtist.city}
@@ -1404,7 +1480,7 @@ function ShowsHubContent() {
                     Live Multi-Catalog Feed
                   </div>
                   <h2 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-extrabold text-white mt-0.5">
-                    More Releases &amp; Synced Albums by {selectedArtist.name.split(" (")[0]}
+                    Songs by {selectedArtist.name.split(" (")[0]}
                   </h2>
                 </div>
                 {loadingLiveTracks && <Loader2 className="h-4 w-4 text-[#00F0FF] animate-spin" />}
@@ -1427,6 +1503,7 @@ function ShowsHubContent() {
                       {song.artworkUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
+                          loading="lazy"
                           src={song.artworkUrl}
                           alt={song.title}
                           className="h-12 w-12 rounded-xl object-cover shrink-0 border border-white/10"
@@ -1441,11 +1518,7 @@ function ShowsHubContent() {
                           <span className="text-sm font-bold text-white group-hover:text-[#00F0FF] truncate">
                             {song.title}
                           </span>
-                          {song.hasSyncedLyrics && (
-                            <span className="rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 px-1.5 py-0.2 font-mono text-[8px] font-bold uppercase text-[#00F0FF] shrink-0">
-                              Synced
-                            </span>
-                          )}
+                          {song.releaseYear && <span className="text-xs text-white/50">{song.releaseYear}</span>}
                         </div>
                         <div className="text-[11px] text-[#B4ADC9] truncate">
                           {song.album || song.artist}

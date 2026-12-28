@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
+import { MUSIC_COLLECTIONS } from "@/lib/shows/music-collections";
 import { z } from "zod";
 import { detectLanguage } from "@/lib/analysis/language";
 import { tokenizeBarPhonetically } from "@/lib/analysis/phonetics";
 import { analyzeRhymes } from "@/lib/analysis/rhymes";
 
 const artistSchema = z.object({
+  catalogOnly: z.boolean().optional(),
   artist: z.string().trim().min(1).max(120),
 });
 
 interface ITunesSong {
+  artistId?: number;
   trackId?: number;
   trackName?: string;
   artistName?: string;
@@ -99,7 +102,7 @@ async function fetchSongLines(title: string, artist: string): Promise<string[]> 
 
 export async function POST(request: Request) {
   try {
-    const { artist } = artistSchema.parse(await request.json());
+    const { artist, catalogOnly } = artistSchema.parse(await request.json());
 
     // Query BOTH iTunes India (Desi Hip-Hop!) + iTunes US + Artist entity lookup in parallel
     const fetchSafe = async (url: string) => {
@@ -119,39 +122,37 @@ export async function POST(request: Request) {
 
     const enc = encodeURIComponent(artist);
     const [inRes, usRes, artistEntities] = await Promise.all([
-      fetchSafe(`https://itunes.apple.com/search?term=${enc}&country=IN&entity=song&limit=15`),
-      fetchSafe(`https://itunes.apple.com/search?term=${enc}&country=US&entity=song&limit=15`),
-      fetchSafe(`https://itunes.apple.com/search?term=${enc}&country=IN&entity=musicArtist&limit=3`),
+      fetchSafe(`https://itunes.apple.com/search?term=${enc}&country=IN&entity=song&limit=200`),
+      fetchSafe(`https://itunes.apple.com/search?term=${enc}&country=US&entity=song&limit=200`),
+      fetchSafe(`https://itunes.apple.com/search?term=${enc}&country=IN&entity=musicArtist&limit=10`),
     ]);
 
-    // If an exact artist ID is found, fetch their direct official discography too!
-    const exactArtistEntity = (artistEntities as unknown as { artistId?: number; artistName?: string }[]).find(
-      (a) => a.artistId && a.artistName
+    const normArtist = (name: string) => name.toLowerCase().replace(/\$/g, "s")
+      .normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    const lowerArtist = normArtist(artist);
+    const exactArtistEntity = artistEntities.find(a =>
+      a.artistId && a.artistName && normArtist(a.artistName) === lowerArtist
     );
     const lookupTracks = exactArtistEntity?.artistId
       ? await fetchSafe(
-          `https://itunes.apple.com/lookup?id=${exactArtistEntity.artistId}&country=IN&entity=song&limit=12`
+          `https://itunes.apple.com/lookup?id=${exactArtistEntity.artistId}&country=IN&entity=song&limit=200`
         )
       : [];
 
-    const rawSongs: ITunesSong[] = [...lookupTracks, ...inRes, ...usRes];
-
-    const lowerArtist = artist.toLowerCase().replace(/\$/g, "s");
-    const normArtist = (s: string) => s.toLowerCase().replace(/\$/g, "s");
+    const local = MUSIC_COLLECTIONS.flatMap(p => p.tracks.map(t => ({
+      trackName: t.title, artistName: t.artist, releaseDate: t.year,
+    })));
+    const rawSongs: ITunesSong[] = [...lookupTracks, ...inRes, ...usRes, ...local];
     const seen = new Set<string>();
     const filtered = rawSongs
-      .filter((s) => {
-        if (!s.trackName || !s.artistName) return false;
-        const lowerTitle = s.trackName.toLowerCase();
-        if (lowerTitle.includes("instrumental") || lowerTitle.includes("karaoke")) return false;
-        const key = lowerTitle.replace(/\s*\([^)]*\)/g, "").trim();
-        if (seen.has(key)) return false;
+      .filter(s => {
+        if (!s.trackName || !s.artistName || /\b(instrumental|karaoke)\b/i.test(s.trackName)) return false;
+        const names = [s.artistName, ...s.artistName.split(/,|&|\s+x\s+|\bfeat\.?\s+/i)];
+        if (!names.some(n => normArtist(n) === lowerArtist)) return false;
+        const key = normArtist(s.trackName.replace(/\s*\((?:from|feat\.?|ft\.?)\s+[^)]*\)/gi, ""));
+        if (!key || seen.has(key)) return false;
         seen.add(key);
-        const aNorm = normArtist(s.artistName);
-        return (
-          aNorm.includes(lowerArtist) ||
-          lowerArtist.includes(aNorm.split(/,|&/)[0].trim())
-        );
+        return true;
       })
       .sort((a, b) => {
         const aName = normArtist(a.artistName ?? "");
@@ -159,10 +160,9 @@ export async function POST(request: Request) {
         const score = (n: string) =>
           n === lowerArtist ? 3 : n.startsWith(lowerArtist) ? 2 : n.includes(lowerArtist) ? 1 : 0;
         return score(bName) - score(aName);
-      })
-      .slice(0, 8);
+      });
 
-    const topSongs = (filtered.length > 0 ? filtered : rawSongs.slice(0, 6))
+    const topSongs = filtered
       .filter((s) => s.trackName && s.artistName)
       .map((s, i) => ({
         id: String(s.trackId ?? `song-${i}`),
@@ -187,6 +187,8 @@ export async function POST(request: Request) {
       );
     const resolvedArtistName =
       exactMatchSong?.artist || exactArtistEntity?.artistName || matchingSegment || artist;
+
+    if (catalogOnly) return NextResponse.json({ artist: resolvedArtistName, topSongs });
 
     // Analyze up to 3 top songs in parallel using our real phonetic & rhyme engine
     const sampleTracks = topSongs.slice(0, 3);
