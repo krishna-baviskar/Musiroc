@@ -56,6 +56,7 @@ interface FloatingPos {
 
 const FLOATING_POS_KEY = "musiroc_floating_player_pos_v1";
 const PLAYER_SNAPSHOT_KEY = "musiroc_active_player_snapshot_v1";
+const AUTOPLAY_ENABLED_KEY = "musiroc_autoplay_enabled_v1";
 export const STUDIO_UI_STATE_KEY = "musiroc_studio_ui_state_v1";
 
 interface PersistedPlayerSnapshot {
@@ -218,6 +219,10 @@ interface GlobalPlayerContextValue {
   adjustOffset: (delta: number) => number | null;
   changeKaraokeViewMode: (mode: KaraokeViewMode) => void;
   clearSession: () => void;
+  autoplayEnabled: boolean;
+  toggleAutoplay: () => void;
+  isLoadingNext: boolean;
+  playNextRelated: (overrideSeed?: { title: string; artist: string; genre?: string | null; videoId?: string | null }) => Promise<void>;
   toastMsg: string | null;
   showToast: (msg: string) => void;
 }
@@ -262,8 +267,15 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   const [karaokeOpen, setKaraokeOpen] = React.useState(false);
   const [karaokeViewMode, setKaraokeViewMode] = React.useState<KaraokeViewMode>("video-lyrics");
+  const [autoplayEnabled, setAutoplayEnabled] = React.useState(true);
+  const [isLoadingNext, setIsLoadingNext] = React.useState(false);
   const [isLayoutTransitioning, setIsLayoutTransitioning] = React.useState(false);
   const [isDraggingFloating, setIsDraggingFloating] = React.useState(false);
+
+  const autoplayEnabledRef = React.useRef(true);
+  const isLoadingNextRef = React.useRef(false);
+  const playedHistoryRef = React.useRef<string[]>([]);
+  autoplayEnabledRef.current = autoplayEnabled;
 
   const [toastMsg, setToastMsg] = React.useState<string | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -300,6 +312,140 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  // Load saved autoplay preference once on mount (defaults ON!)
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(AUTOPLAY_ENABLED_KEY);
+      if (saved === "0" || saved === "false") {
+        setAutoplayEnabled(false);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Track played songs in history so autoplay avoids repeats
+  React.useEffect(() => {
+    if (!session) return;
+    const keys = [session.youtubeVideoId, session.song.title].filter(
+      (x): x is string => Boolean(x && x.trim())
+    );
+    const next = [...playedHistoryRef.current];
+    for (const k of keys) {
+      if (!next.includes(k)) next.push(k);
+    }
+    playedHistoryRef.current = next.slice(-40);
+  }, [session]);
+
+  const toggleAutoplay = React.useCallback(() => {
+    setAutoplayEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTOPLAY_ENABLED_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore
+      }
+      showToast(next ? "Autoplay related songs: ON" : "Autoplay related songs: OFF");
+      return next;
+    });
+  }, [showToast]);
+
+  const playNextRelated = React.useCallback(
+    async (overrideSeed?: {
+      title: string;
+      artist: string;
+      genre?: string | null;
+      videoId?: string | null;
+    }) => {
+      if (isLoadingNextRef.current) return;
+      const seedTitle = overrideSeed?.title ?? session?.song.title;
+      const seedArtist = overrideSeed?.artist ?? session?.song.artist ?? "";
+      const seedGenre = overrideSeed?.genre ?? session?.song.genre ?? null;
+      const seedVideoId =
+        overrideSeed?.videoId ?? activeYtVideoId ?? session?.youtubeVideoId ?? null;
+
+      if (!seedTitle) return;
+
+      isLoadingNextRef.current = true;
+      setIsLoadingNext(true);
+      showToast("Finding best related song...");
+
+      try {
+        const nextRes = await fetch("/api/songs/next", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: seedTitle,
+            artist: seedArtist,
+            genre: seedGenre,
+            youtubeVideoId: seedVideoId,
+            excludeKeys: playedHistoryRef.current.slice(-40),
+          }),
+        });
+        const nextData = (await nextRes.json()) as {
+          nextSong?: PlayableSongResult | null;
+          reason?: string;
+        };
+
+        if (!nextData?.nextSong) {
+          showToast("Couldn't find another related track");
+          return;
+        }
+
+        const picked = nextData.nextSong;
+        const loadRes = await fetch("/api/songs/load", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: picked.title,
+            artist: picked.artist,
+            album: picked.album,
+            durationMs: picked.durationMs,
+            youtubeVideoId: picked.youtubeVideoId ?? null,
+          }),
+        });
+        const loadData = (await loadRes.json()) as Partial<LoadedSongSession>;
+        const nextYtId = loadData.youtubeVideoId ?? picked.youtubeVideoId ?? null;
+
+        savedYtResumeRef.current = null;
+        setYtFailed(false);
+        setYtError(null);
+        setCurrentTime(0);
+        setDuration(
+          loadData.youtubeDurationSec ??
+            (picked.durationMs ? Math.round(picked.durationMs / 1000) : 0)
+        );
+        setActiveYtVideoId(nextYtId);
+        setIsPlaying(Boolean(nextYtId || picked.previewUrl));
+        setAutoplayBlocked(false);
+
+        const loadedSession: LoadedSongSession = {
+          song: { ...picked, youtubeVideoId: nextYtId },
+          foundLyrics: Boolean(loadData.foundLyrics),
+          synced: Boolean(loadData.synced),
+          lyricsSource: loadData.lyricsSource ?? "Autoplay",
+          youtubeVideoId: nextYtId,
+          youtubeFallbackIds: loadData.youtubeFallbackIds ?? [],
+          youtubeDurationSec: loadData.youtubeDurationSec ?? null,
+          youtubeVideoMetadata: loadData.youtubeVideoMetadata ?? null,
+          youtubeFallbackVideos: loadData.youtubeFallbackVideos ?? [],
+          language: loadData.language ?? null,
+          bars: loadData.bars ?? [],
+          rhymeGroups: loadData.rhymeGroups ?? [],
+          metrics: loadData.metrics ?? null,
+        };
+        setSession(loadedSession);
+        showToast(`Up Next · ${picked.title} — ${picked.artist}`);
+      } catch {
+        showToast("Autoplay lookup failed — try again");
+      } finally {
+        isLoadingNextRef.current = false;
+        setIsLoadingNext(false);
+      }
+    },
+    [session, activeYtVideoId, showToast]
+  );
 
   // Restore last active song/view/timestamp across full page reloads (never jumps back to Home until user wants it!)
   React.useEffect(() => {
@@ -808,6 +954,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       adjustOffset,
       changeKaraokeViewMode,
       clearSession,
+      autoplayEnabled,
+      toggleAutoplay,
+      isLoadingNext,
+      playNextRelated,
       toastMsg,
       showToast,
     }),
@@ -839,6 +989,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       adjustOffset,
       changeKaraokeViewMode,
       clearSession,
+      autoplayEnabled,
+      toggleAutoplay,
+      isLoadingNext,
+      playNextRelated,
       toastMsg,
       showToast,
     ]
@@ -856,11 +1010,16 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
           ref={audioRef}
           src={session.song.previewUrl}
           muted={isMuted}
-          loop
+          loop={!autoplayEnabled}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 30)}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onEnded={() => {
+            if (autoplayEnabledRef.current) {
+              void playNextRelated();
+            }
+          }}
         />
       )}
 
@@ -1084,6 +1243,11 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
             onVideoError={(err) => {
               setYtError(err);
               showToast(err.message);
+            }}
+            onEnded={() => {
+              if (autoplayEnabledRef.current) {
+                void playNextRelated();
+              }
             }}
             onErrorFallback={() => {
               setYtFailed(true);

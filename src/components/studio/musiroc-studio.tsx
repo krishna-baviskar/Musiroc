@@ -11,6 +11,7 @@ import {
   GitBranch,
   Heart,
   Layers,
+  ListVideo,
   Loader2,
   Mic2,
   Minus,
@@ -21,6 +22,7 @@ import {
   Radio,
   Search,
   Share2,
+  SkipForward,
   Sparkles,
   Volume2,
   VolumeX,
@@ -266,6 +268,10 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
     adjustOffset,
     changeKaraokeViewMode,
     clearSession,
+    autoplayEnabled,
+    toggleAutoplay,
+    isLoadingNext,
+    playNextRelated,
     showToast,
   } = useGlobalPlayer();
 
@@ -1855,6 +1861,47 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
                         <span>{formatSeconds(duration || session.youtubeDurationSec || 30)}</span>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void playNextRelated()}
+                      disabled={isLoadingNext}
+                      title="Play best related next song"
+                      aria-label="Play next related song"
+                      className="h-10 w-10 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-[#F7F6FF] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 disabled:opacity-60"
+                    >
+                      {isLoadingNext ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-[#C8FF00]" />
+                      ) : (
+                        <SkipForward className="h-4 w-4" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={toggleAutoplay}
+                      title={
+                        autoplayEnabled
+                          ? "Autoplay related songs is ON — click to turn off"
+                          : "Autoplay related songs is OFF — click to turn on"
+                      }
+                      aria-pressed={autoplayEnabled}
+                      aria-label="Toggle autoplay related songs"
+                      className={cn(
+                        "h-10 px-2.5 sm:px-3 rounded-full border font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0",
+                        autoplayEnabled
+                          ? "bg-white/[0.09] border-white/25 text-white"
+                          : "bg-white/[0.03] border-white/10 text-[#766F8E] hover:text-white"
+                      )}
+                      style={
+                        autoplayEnabled
+                          ? { borderColor: `${palette.primary}85`, color: palette.primary }
+                          : undefined
+                      }
+                    >
+                      <ListVideo className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Auto</span>
+                    </button>
 
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2 h-10 shrink-0">
                       <button

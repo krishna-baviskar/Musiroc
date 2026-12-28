@@ -20,6 +20,9 @@
 
 :root {
   color-scheme: dark;
+  --font-bricolage: "Bricolage Grotesque";
+  --font-syne: "Syne";
+  --font-dm-mono: "DM Mono";
 }
 
 * {
