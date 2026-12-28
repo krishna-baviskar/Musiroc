@@ -159,7 +159,7 @@ function writeSavedPos(pos: FloatingPos): void {
 
 function clampToViewport(pos: FloatingPos, width: number, height: number): FloatingPos {
   if (typeof window === "undefined") return pos;
-  const pad = 12;
+  const pad = window.innerWidth < 640 ? 8 : 12;
   const maxX = Math.max(pad, window.innerWidth - width - pad);
   const maxY = Math.max(pad, window.innerHeight - height - pad);
   return {
@@ -504,14 +504,16 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     const measureAndClamp = () => {
       const el = floatingWidgetRef.current;
       const rect = el?.getBoundingClientRect();
-      const w = rect?.width || (useFullYouTube || ytError ? 326 : 112);
-      const h = rect?.height || (useFullYouTube || ytError ? 216 : 112);
+      const hasVideoSlot = useFullYouTube || Boolean(ytError);
+      const isMobile = window.innerWidth < 640;
+      const w = rect?.width || (hasVideoSlot ? (isMobile ? 210 : 302) : 64);
+      const h = rect?.height || (hasVideoSlot ? (isMobile ? 244 : 216) : 64);
       setFloatingPos((prev) => {
         const base =
           prev ??
           readSavedPos() ?? {
-            x: window.innerWidth - w - 20,
-            y: window.innerHeight - h - 88,
+            x: window.innerWidth - w - (isMobile ? 8 : 20),
+            y: window.innerHeight - h - (isMobile ? 76 : 88),
           };
         return clampToViewport(base, w, h);
       });
@@ -862,28 +864,35 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         />
       )}
 
-      {/* Draggable Floating Spinning Vinyl Disc Widget (appears on every non-Studio route while a song is loaded!) */}
+      {/* Draggable Floating Spinning Vinyl Disc Widget (ultra-compact on mobile, side-by-side on desktop) */}
       {showFloatingWidget && session && (
         <div
           ref={floatingWidgetRef}
           className={cn(
             "fixed z-[45] flex items-center select-none",
             showFloatingVideoSlot
-              ? "flex-col sm:flex-row gap-2.5 p-2 rounded-3xl liquid-glass border shadow-[0_20px_60px_rgba(0,0,0,0.68)]"
-              : "flex-col gap-1.5"
+              ? "flex-col sm:flex-row gap-1 sm:gap-2.5 p-1 sm:p-2 rounded-2xl sm:rounded-3xl liquid-glass border shadow-[0_18px_52px_rgba(0,0,0,0.68)]"
+              : "flex-col gap-1"
           )}
           style={{
             left: floatingPos ? `${floatingPos.x}px` : undefined,
             top: floatingPos ? `${floatingPos.y}px` : undefined,
-            right: floatingPos ? undefined : "20px",
-            bottom: floatingPos ? undefined : "88px",
+            right: floatingPos ? undefined : "10px",
+            bottom: floatingPos ? undefined : "76px",
             borderColor: showFloatingVideoSlot ? `${palette.primary}45` : undefined,
             touchAction: "none",
           }}
           aria-label="Floating now playing disc"
         >
-          {/* Draggable Spinning Vinyl Disc Handle (Drag anywhere · Click to Play/Pause!) */}
-          <div className="flex flex-col items-center gap-1.5 shrink-0 px-0.5">
+          {/* Draggable Control Handle: razor-thin horizontal strip on mobile, vertical disc column on desktop */}
+          <div
+            className={cn(
+              "flex items-center shrink-0",
+              showFloatingVideoSlot
+                ? "flex-row w-[200px] sm:w-auto sm:flex-col gap-1.5 px-0.5 py-0.5 sm:py-0"
+                : "flex-col gap-1 px-0.5"
+            )}
+          >
             <button
               type="button"
               onPointerDown={handleDiscPointerDown}
@@ -896,9 +905,14 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                   ? `Pause ${session.song.title} (drag to move)`
                   : `Play ${session.song.title} (drag to move)`
               }
-              className="group relative h-[72px] w-[72px] rounded-full cursor-grab active:cursor-grabbing focus:outline-none touch-none"
+              className={cn(
+                "group relative rounded-full cursor-grab active:cursor-grabbing focus:outline-none touch-none shrink-0",
+                showFloatingVideoSlot
+                  ? "h-7 w-7 sm:h-[60px] sm:w-[60px]"
+                  : "h-12 w-12 sm:h-[64px] sm:w-[64px]"
+              )}
               style={{
-                boxShadow: `0 0 0 2px ${palette.primary}90, 0 0 26px ${palette.primary}40`,
+                boxShadow: `0 0 0 1.5px ${palette.primary}90, 0 0 18px ${palette.primary}38`,
               }}
             >
               {/* Spinning Vinyl Disc */}
@@ -927,7 +941,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                 {/* Subtle vinyl grooves & center spindle */}
                 <div className="absolute inset-0 rounded-full ring-1 ring-inset ring-white/25 bg-[radial-gradient(circle_at_center,rgba(6,4,13,0.9)_0_15%,transparent_16%_38%,rgba(255,255,255,0.1)_39%_40%,transparent_41%_65%,rgba(255,255,255,0.08)_66%_67%,transparent_68%)] pointer-events-none" />
                 <div
-                  className="absolute left-1/2 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#06040D] pointer-events-none"
+                  className={cn(
+                    "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#06040D] pointer-events-none",
+                    showFloatingVideoSlot ? "h-2 w-2 sm:h-3 sm:w-3 sm:border-2" : "h-2.5 w-2.5 border-2"
+                  )}
                   style={{ backgroundColor: palette.primary }}
                 />
               </div>
@@ -935,45 +952,64 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
               {/* Hover Play / Pause badge */}
               <div className="pointer-events-none absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
                 {isPlaying ? (
-                  <Pause className="h-5 w-5 fill-current" />
+                  <Pause className="h-3.5 w-3.5 sm:h-5 sm:w-5 fill-current" />
                 ) : (
-                  <Play className="h-5 w-5 fill-current ml-0.5" />
+                  <Play className="h-3.5 w-3.5 sm:h-5 sm:w-5 fill-current ml-0.5" />
                 )}
               </div>
             </button>
 
-            <span className="max-w-[82px] truncate font-mono text-[9.5px] font-bold text-white/90 text-center">
+            <span
+              onPointerDown={handleDiscPointerDown}
+              onPointerMove={handleDiscPointerMove}
+              onPointerUp={handleDiscPointerUp}
+              onPointerCancel={handleDiscPointerUp}
+              className={cn(
+                "truncate font-mono font-bold text-white/95 touch-none cursor-grab active:cursor-grabbing",
+                showFloatingVideoSlot
+                  ? "flex-1 min-w-0 text-[10px] sm:flex-none sm:max-w-[78px] sm:text-[9.5px] sm:text-center"
+                  : "max-w-[68px] text-[9px] text-center"
+              )}
+            >
               {session.song.title}
             </span>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => router.push("/")}
                 title="Open in Studio"
                 aria-label="Open current song in Studio"
-                className="h-6 px-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 font-mono text-[9px] font-bold text-white inline-flex items-center gap-0.5 cursor-pointer"
+                className={cn(
+                  "rounded-full bg-white/10 hover:bg-white/20 border border-white/15 font-mono text-[9px] font-bold text-white inline-flex items-center justify-center gap-0.5 cursor-pointer",
+                  showFloatingVideoSlot ? "h-6 w-6 sm:w-auto sm:px-2" : "h-5 px-1.5"
+                )}
               >
-                Studio
-                <ArrowUpRight className="h-2.5 w-2.5" />
+                <span className={showFloatingVideoSlot ? "hidden sm:inline" : "inline"}>
+                  Studio
+                </span>
+                <ArrowUpRight className="h-3 w-3 sm:h-2.5 sm:w-2.5" />
               </button>
               <button
                 type="button"
                 onClick={clearSession}
                 title="Stop and close player"
                 aria-label="Stop and close floating player"
-                className="h-6 w-6 rounded-full bg-white/10 hover:bg-[#FF2E93]/70 border border-white/15 text-white inline-flex items-center justify-center cursor-pointer transition-colors"
+                className={cn(
+                  "rounded-full bg-white/10 hover:bg-[#FF2E93]/70 border border-white/15 text-white inline-flex items-center justify-center cursor-pointer transition-colors",
+                  showFloatingVideoSlot ? "h-6 w-6" : "h-5 w-5"
+                )}
               >
                 <X className="h-3 w-3" />
               </button>
             </div>
           </div>
 
-          {/* Compliant Visible YouTube Mini-Player Slot (>= 200x200px, unobstructed) */}
+          {/* Compliant Visible YouTube Mini-Player Slot (exact min 200x200px on mobile, unobstructed) */}
           {showFloatingVideoSlot && (
             <div
               ref={floatingPlayerSlotRef}
-              className="relative w-[216px] h-[200px] min-h-[200px] min-w-[200px] rounded-2xl overflow-hidden border bg-black shrink-0"
+              className="relative w-[200px] h-[200px] sm:w-[216px] sm:h-[200px] min-h-[200px] min-w-[200px] rounded-xl sm:rounded-2xl overflow-hidden border bg-black shrink-0"
               style={{ borderColor: `${palette.primary}38` }}
             >
               {ytError && (

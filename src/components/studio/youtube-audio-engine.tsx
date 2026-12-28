@@ -670,7 +670,7 @@ export function YouTubeAudioEngine({
     <div
       ref={hostRef}
       className={cn(
-        "relative min-h-[200px] min-w-[200px] overflow-hidden bg-black",
+        "relative min-h-[200px] min-w-[200px] w-full h-full overflow-hidden bg-black [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0",
         className
       )}
       aria-label={ariaLabel}
