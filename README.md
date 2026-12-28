@@ -38,7 +38,8 @@
   <a href="#ad-free-music">Ad-Free Music</a> ·
   <a href="#api-endpoints">API Routes</a> ·
   <a href="#environment-variables">Environment Variables</a> ·
-  <a href="#quick-start">Quick Start</a>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#author">Author</a>
 </p>
 
 </div>
@@ -470,6 +471,29 @@ npm run start
 - **Accessibility**: Keyboard navigation, reduced-motion, ARIA & mobile guidelines — see **[ACCESSIBILITY.md](./ACCESSIBILITY.md)**.
 - **Contributing**: Setup, checks, compliance rules & PR templates — see **[CONTRIBUTING.md](./CONTRIBUTING.md)**.
 - **GitHub Templates**: Bug report, feature request & PR templates live under [`.github/`](./.github/).
+
+<br/>
+
+<a id="author"></a>
+## Author & Contact
+
+<div align="center">
+
+**Krishna Baviskar**
+
+[![Email](https://img.shields.io/badge/Email-krishnabaviskar40%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:krishnabaviskar40@gmail.com)
+&nbsp;
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-krishna--baviskar-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/krishna-baviskar)
+&nbsp;
+[![GitHub](https://img.shields.io/badge/GitHub-krishna--baviskar-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/krishna-baviskar)
+
+<p>
+  <strong>Name:</strong> Krishna Baviskar &nbsp;·&nbsp;
+  <strong>Email:</strong> <a href="mailto:krishnabaviskar40@gmail.com">krishnabaviskar40@gmail.com</a> &nbsp;·&nbsp;
+  <strong>LinkedIn:</strong> <a href="https://www.linkedin.com/in/krishna-baviskar">linkedin.com/in/krishna-baviskar</a>
+</p>
+
+</div>
 
 <br/>
 
