@@ -35,6 +35,7 @@ interface YTPlayerInstance {
   getDuration: () => number;
   getPlayerState: () => number;
   loadVideoById: (videoId: string) => void;
+  setSize?: (width: number, height: number) => void;
   destroy: () => void;
 }
 
@@ -229,6 +230,23 @@ export function YouTubeAudioEngine({
     }
   }, []);
 
+  const syncIframeFill = React.useCallback((host: HTMLDivElement | null, label?: string) => {
+    if (!host) return;
+    const iframeEl = host.querySelector("iframe");
+    if (!iframeEl) return;
+    iframeEl.style.width = "100%";
+    iframeEl.style.height = "100%";
+    iframeEl.style.minWidth = "100%";
+    iframeEl.style.minHeight = "100%";
+    iframeEl.style.display = "block";
+    iframeEl.style.position = "absolute";
+    iframeEl.style.inset = "0";
+    iframeEl.style.border = "0";
+    if (label) {
+      iframeEl.setAttribute("title", label);
+    }
+  }, []);
+
   const readTimeAndEmit = React.useCallback((target?: YTPlayerInstance | null) => {
     const p = target ?? playerRef.current;
     if (!p) return;
@@ -316,19 +334,22 @@ export function YouTubeAudioEngine({
               }
 
               isReadyRef.current = true;
+              syncIframeFill(hostRef.current, ariaLabel);
               const iframeEl = hostRef.current.querySelector("iframe");
               if (iframeEl) {
-                iframeEl.style.width = "100%";
-                iframeEl.style.height = "100%";
-                iframeEl.style.position = "absolute";
-                iframeEl.style.inset = "0";
-                iframeEl.style.border = "0";
                 iframeEl.setAttribute(
                   "allow",
                   "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
                 );
                 iframeEl.setAttribute("allowfullscreen", "true");
-                iframeEl.setAttribute("title", ariaLabel);
+              }
+              const readyRect = hostRef.current.getBoundingClientRect();
+              if (readyRect.width >= 200 && readyRect.height >= 200) {
+                try {
+                  e.target.setSize?.(Math.round(readyRect.width), Math.round(readyRect.height));
+                } catch {
+                  // Ignore
+                }
               }
 
               try {
@@ -578,6 +599,7 @@ export function YouTubeAudioEngine({
         });
 
         playerRef.current = player;
+        syncIframeFill(hostRef.current, ariaLabel);
       })
       .catch(() => {
         if (cancelled) return;
@@ -644,6 +666,37 @@ export function YouTubeAudioEngine({
     }
   }, [videoId, stopPolling]);
 
+  // Keep YouTube's internal viewport synced with container size changes (Studio <-> Karaoke <-> Floating Disc)
+  React.useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
+    const applySize = () => {
+      const rect = host.getBoundingClientRect();
+      const w = Math.max(100, Math.round(rect.width));
+      const h = Math.max(100, Math.round(rect.height));
+      if (rect.width < 10 || rect.height < 10) return;
+      if (isReadyRef.current && playerRef.current?.setSize) {
+        try {
+          playerRef.current.setSize(w, h);
+        } catch {
+          // Ignore transient sizing errors
+        }
+      }
+      syncIframeFill(host, ariaLabel);
+    };
+    const observer = new ResizeObserver(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(applySize);
+    });
+    observer.observe(host);
+    applySize();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [ariaLabel, syncIframeFill]);
+
   // Keep mute state synced without recreating the iframe
   React.useEffect(() => {
     try {
@@ -670,7 +723,7 @@ export function YouTubeAudioEngine({
     <div
       ref={hostRef}
       className={cn(
-        "relative min-h-[200px] min-w-[200px] w-full h-full overflow-hidden bg-black [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0",
+        "relative min-h-[100px] min-w-[100px] w-full h-full overflow-hidden bg-black [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0",
         className
       )}
       aria-label={ariaLabel}

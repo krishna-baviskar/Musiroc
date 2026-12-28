@@ -5,7 +5,7 @@ import Link from "next/link";
 import {
   ArrowDown,
   ArrowUp,
-  ChevronUp,
+  ChevronDown,
   Disc3,
   ExternalLink,
   GitBranch,
@@ -1677,11 +1677,11 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
       )}
 
       {/* =================================================================== */}
-      {/* STATE 2: ACTIVE SONG STAGE (SWIPE UP = KARAOKE · GESTURE POWERED!)  */}
+      {/* STATE 2: ACTIVE SONG STAGE (SWIPE DOWN = KARAOKE · GESTURE POWERED!) */}
       {/* =================================================================== */}
       {session && (
         <main className="relative z-10 max-w-[1380px] mx-auto px-4 sm:px-6 pt-1 pb-12 lg:pb-[74px] space-y-4 lg:space-y-3 lg:h-[calc(100dvh-76px)] lg:flex lg:flex-col lg:min-h-0 animate-fade-in">
-          {/* FLOATING AUTO-THEMED NOW-PLAYING BAR (Swipe up for Karaoke!) */}
+          {/* FLOATING AUTO-THEMED NOW-PLAYING BAR (Swipe down for Karaoke!) */}
           <section
             onTouchStart={(e) => {
               playerSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -1692,7 +1692,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
               if (
                 startY !== null &&
                 endY !== null &&
-                startY - endY > 45 &&
+                endY - startY > 45 &&
                 (session.foundLyrics || hasYouTubeVideo)
               ) {
                 setKaraokeOpen(true);
@@ -1702,20 +1702,40 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
             className="rounded-3xl liquid-glass p-3 sm:p-3.5 shrink-0 transition-colors duration-500"
             style={{ borderColor: `${palette.primary}38` }}
           >
-            {/* Subtle swipe-up Karaoke / Video pull handle (gesture affordance, zero clutter) */}
+            {/* Subtle swipe-down Karaoke / Video pull handle (gesture affordance, zero clutter) */}
             {(session.foundLyrics || hasYouTubeVideo) && (
               <button
                 type="button"
                 onClick={() => setKaraokeOpen(true)}
+                onPointerDown={(e) => {
+                  playerSwipeStartYRef.current = e.clientY;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture errors
+                  }
+                }}
+                onPointerUp={(e) => {
+                  const startY = playerSwipeStartYRef.current;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture errors
+                  }
+                  if (startY !== null && e.clientY - startY > 28) {
+                    setKaraokeOpen(true);
+                  }
+                  playerSwipeStartYRef.current = null;
+                }}
                 title={
                   session.foundLyrics
-                    ? "Swipe up or press F for Fullscreen Karaoke"
-                    : "Swipe up or press F for Fullscreen Video"
+                    ? "Swipe down or press F for Fullscreen Karaoke"
+                    : "Swipe down or press F for Fullscreen Video"
                 }
-                className="mx-auto mb-1.5 flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.2em] text-white/45 hover:text-white/85 transition-colors cursor-pointer"
+                className="mx-auto mb-1.5 flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.2em] text-white/45 hover:text-white/85 transition-colors cursor-pointer touch-none"
               >
-                <ChevronUp className="h-3 w-3" />
-                Swipe up or press F for {session.foundLyrics ? "Karaoke" : "Video"} · {palette.vibeName}
+                <ChevronDown className="h-3 w-3 shrink-0" />
+                Swipe down or press F for {session.foundLyrics ? "Karaoke" : "Video"} · {palette.vibeName}
               </button>
             )}
 
@@ -1826,158 +1846,164 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
                 {/* PLAY / PAUSE + AUTO-THEMED PROGRESS BAR + 3-WAY PILL (DECODE | RHYMES | FLOW) */}
                 <div className="flex flex-wrap items-center gap-3">
                 {useFullYouTube || session.song.previewUrl ? (
-                  <div className="flex items-center gap-3 flex-1 sm:flex-initial min-w-[230px]">
-                    <button
-                      type="button"
-                      onClick={togglePlayPause}
-                      aria-label={isPlaying ? "Pause song" : "Play song"}
-                      className="h-12 px-5 rounded-full text-[#06040D] font-extrabold text-sm inline-flex items-center gap-2 cursor-pointer transition-transform active:scale-95 shrink-0"
-                      style={{
-                        backgroundColor: palette.primary,
-                        boxShadow: `0 0 28px ${palette.primary}55`,
-                      }}
-                    >
-                      {isPlaying ? (
-                        <>
-                          <Pause className="h-4 w-4 fill-current" />
-                          Pause
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-4 w-4 fill-current ml-0.5" />
-                          Play
-                        </>
-                      )}
-                    </button>
-
-                    <div className="flex-1 sm:w-36 md:w-44 space-y-1">
-                      <div
-                        onClick={(e) => {
-                          if (!duration) return;
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          const ratio = Math.max(
-                            0,
-                            Math.min(1, (e.clientX - rect.left) / rect.width)
-                          );
-                          seekToSeconds(ratio * duration);
-                        }}
-                        className="h-2 rounded-full bg-white/15 overflow-hidden cursor-pointer"
-                        role="slider"
-                        aria-label="Full song audio progress"
-                        aria-valuemin={0}
-                        aria-valuemax={Math.round(duration)}
-                        aria-valuenow={Math.round(currentTime)}
-                        tabIndex={0}
-                      >
-                        <div
-                          className="h-full rounded-full transition-all duration-150"
-                          style={{
-                            width: `${progressPct}%`,
-                            background: `linear-gradient(90deg, ${palette.primary}, ${palette.accent}, ${palette.secondary})`,
-                          }}
-                        />
-                      </div>
-                      <div className="flex justify-between font-mono text-[10px] text-[#B4ADC9] tabular-nums">
-                        <span>{formatSeconds(currentTime)}</span>
-                        <span>{formatSeconds(duration || session.youtubeDurationSec || 30)}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void playNextRelated()}
-                      disabled={isLoadingNext}
-                      title="Play best related next song"
-                      aria-label="Play next related song"
-                      className="h-10 w-10 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-[#F7F6FF] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 disabled:opacity-60"
-                    >
-                      {isLoadingNext ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-[#C8FF00]" />
-                      ) : (
-                        <SkipForward className="h-4 w-4" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={toggleAutoplay}
-                      title={
-                        autoplayEnabled
-                          ? "Autoplay related songs is ON — click to turn off"
-                          : "Autoplay related songs is OFF — click to turn on"
-                      }
-                      aria-pressed={autoplayEnabled}
-                      aria-label="Toggle autoplay related songs"
-                      className={cn(
-                        "h-10 px-2.5 sm:px-3 rounded-full border font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0",
-                        autoplayEnabled
-                          ? "bg-white/[0.09] border-white/25 text-white"
-                          : "bg-white/[0.03] border-white/10 text-[#766F8E] hover:text-white"
-                      )}
-                      style={
-                        autoplayEnabled
-                          ? { borderColor: `${palette.primary}85`, color: palette.primary }
-                          : undefined
-                      }
-                    >
-                      <ListVideo className="h-3.5 w-3.5 shrink-0" />
-                      <span className="hidden sm:inline">Auto</span>
-                    </button>
-
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2 h-10 shrink-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto sm:flex-initial min-w-0">
+                    {/* Mobile Row 1: Play/Pause + full-width seek bar (desktop unwraps cleanly via sm:contents) */}
+                    <div className="flex items-center gap-3 w-full sm:contents">
                       <button
                         type="button"
-                        onClick={() => setIsMuted((m) => !m)}
-                        aria-label={isMuted ? "Unmute" : "Mute"}
-                        className="h-7 w-7 rounded-full hover:bg-white/[0.12] inline-flex items-center justify-center text-[#F7F6FF] cursor-pointer shrink-0"
+                        onClick={togglePlayPause}
+                        aria-label={isPlaying ? "Pause song" : "Play song"}
+                        className="h-11 sm:h-12 px-4 sm:px-5 rounded-full text-[#06040D] font-extrabold text-sm inline-flex items-center gap-2 cursor-pointer transition-transform active:scale-95 shrink-0"
+                        style={{
+                          backgroundColor: palette.primary,
+                          boxShadow: `0 0 28px ${palette.primary}55`,
+                        }}
                       >
-                        {isMuted || volume === 0 ? (
-                          <VolumeX className="h-4 w-4" />
+                        {isPlaying ? (
+                          <>
+                            <Pause className="h-4 w-4 fill-current" />
+                            Pause
+                          </>
                         ) : (
-                          <Volume2 className="h-4 w-4" />
+                          <>
+                            <Play className="h-4 w-4 fill-current ml-0.5" />
+                            Play
+                          </>
                         )}
                       </button>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={isMuted ? 0 : volume}
-                        onChange={(e) => handleChangeVolume(Number(e.target.value))}
-                        aria-label="Volume"
-                        className="hidden sm:block w-16 h-1 cursor-pointer accent-[#C8FF00]"
-                        style={{ accentColor: palette.primary }}
-                      />
+
+                      <div className="flex-1 min-w-0 sm:w-36 md:w-44 space-y-1">
+                        <div
+                          onClick={(e) => {
+                            if (!duration) return;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const ratio = Math.max(
+                              0,
+                              Math.min(1, (e.clientX - rect.left) / rect.width)
+                            );
+                            seekToSeconds(ratio * duration);
+                          }}
+                          className="h-2 rounded-full bg-white/15 overflow-hidden cursor-pointer"
+                          role="slider"
+                          aria-label="Full song audio progress"
+                          aria-valuemin={0}
+                          aria-valuemax={Math.round(duration)}
+                          aria-valuenow={Math.round(currentTime)}
+                          tabIndex={0}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all duration-150"
+                            style={{
+                              width: `${progressPct}%`,
+                              background: `linear-gradient(90deg, ${palette.primary}, ${palette.accent}, ${palette.secondary})`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-between font-mono text-[10px] text-[#B4ADC9] tabular-nums">
+                          <span>{formatSeconds(currentTime)}</span>
+                          <span>{formatSeconds(duration || session.youtubeDurationSec || 30)}</span>
+                        </div>
+                      </div>
                     </div>
 
-                    {session.foundLyrics && (
+                    {/* Mobile Row 2: Next + Auto + Volume + Sync ON (desktop unwraps cleanly via sm:contents) */}
+                    <div className="flex items-center gap-2 flex-wrap w-full sm:contents">
                       <button
                         type="button"
-                        onClick={toggleAutoSync}
-                        aria-pressed={autoSync}
+                        onClick={() => void playNextRelated()}
+                        disabled={isLoadingNext}
+                        title="Play best related next song"
+                        aria-label="Play next related song"
+                        className="h-9 w-9 sm:h-10 sm:w-10 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-[#F7F6FF] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 disabled:opacity-60"
+                      >
+                        {isLoadingNext ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-[#C8FF00]" />
+                        ) : (
+                          <SkipForward className="h-4 w-4" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={toggleAutoplay}
                         title={
-                          autoSync
-                            ? "Sync ON: lyrics follow the song. Click to turn Sync OFF."
-                            : "Sync OFF: tap to lock lyrics back to the playing song."
+                          autoplayEnabled
+                            ? "Autoplay related songs is ON — click to turn off"
+                            : "Autoplay related songs is OFF — click to turn on"
                         }
+                        aria-pressed={autoplayEnabled}
+                        aria-label="Toggle autoplay related songs"
                         className={cn(
-                          "h-10 px-3.5 rounded-full border font-mono text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0 active:scale-95",
-                          autoSync
-                            ? "text-[#06040D] border-transparent"
-                            : "border-white/15 bg-white/[0.06] text-[#B4ADC9] hover:text-white hover:bg-white/[0.12]"
+                          "h-9 sm:h-10 px-2.5 sm:px-3 rounded-full border font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0",
+                          autoplayEnabled
+                            ? "bg-white/[0.09] border-white/25 text-white"
+                            : "bg-white/[0.03] border-white/10 text-[#766F8E] hover:text-white"
                         )}
                         style={
-                          autoSync
-                            ? {
-                                backgroundColor: palette.accent,
-                                boxShadow: `0 0 20px ${palette.accent}55`,
-                              }
+                          autoplayEnabled
+                            ? { borderColor: `${palette.primary}85`, color: palette.primary }
                             : undefined
                         }
                       >
-                        <Radio className={cn("h-3.5 w-3.5", autoSync && isPlaying && "animate-pulse")} />
-                        <span>{autoSync ? "Sync ON" : "Sync OFF"}</span>
+                        <ListVideo className="h-3.5 w-3.5 shrink-0" />
+                        <span>Auto</span>
                       </button>
-                    )}
+
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2 h-9 sm:h-10 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setIsMuted((m) => !m)}
+                          aria-label={isMuted ? "Unmute" : "Mute"}
+                          className="h-7 w-7 rounded-full hover:bg-white/[0.12] inline-flex items-center justify-center text-[#F7F6FF] cursor-pointer shrink-0"
+                        >
+                          {isMuted || volume === 0 ? (
+                            <VolumeX className="h-4 w-4" />
+                          ) : (
+                            <Volume2 className="h-4 w-4" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={isMuted ? 0 : volume}
+                          onChange={(e) => handleChangeVolume(Number(e.target.value))}
+                          aria-label="Volume"
+                          className="hidden sm:block w-16 h-1 cursor-pointer accent-[#C8FF00]"
+                          style={{ accentColor: palette.primary }}
+                        />
+                      </div>
+
+                      {session.foundLyrics && (
+                        <button
+                          type="button"
+                          onClick={toggleAutoSync}
+                          aria-pressed={autoSync}
+                          title={
+                            autoSync
+                              ? "Sync ON: lyrics follow the song. Click to turn Sync OFF."
+                              : "Sync OFF: tap to lock lyrics back to the playing song."
+                          }
+                          className={cn(
+                            "h-9 sm:h-10 px-3 sm:px-3.5 rounded-full border font-mono text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0 active:scale-95 ml-auto sm:ml-0",
+                            autoSync
+                              ? "text-[#06040D] border-transparent"
+                              : "border-white/15 bg-white/[0.06] text-[#B4ADC9] hover:text-white hover:bg-white/[0.12]"
+                          )}
+                          style={
+                            autoSync
+                              ? {
+                                  backgroundColor: palette.accent,
+                                  boxShadow: `0 0 20px ${palette.accent}55`,
+                                }
+                              : undefined
+                          }
+                        >
+                          <Radio className={cn("h-3.5 w-3.5", autoSync && isPlaying && "animate-pulse")} />
+                          <span>{autoSync ? "Sync ON" : "Sync OFF"}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <span className="font-mono text-[11px] text-[#B4ADC9] px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10">
@@ -2955,7 +2981,7 @@ export function MusirocStudio({ initialQuery }: { initialQuery?: string }) {
               <div className="flex justify-between"><span>Next / Prev Bar</span><kbd className="text-[#C8FF00]">J / K</kbd></div>
               <div className="flex justify-between"><span>Save Bar to Vault</span><kbd className="text-[#FF2E93]">L or 2× Tap</kbd></div>
               <div className="flex justify-between"><span>Share Bar Card</span><kbd className="text-[#00F0FF]">S or Long-Press</kbd></div>
-              <div className="flex justify-between"><span>Fullscreen Karaoke</span><kbd className="text-[#C8FF00]">F or Swipe Up</kbd></div>
+              <div className="flex justify-between"><span>Fullscreen Karaoke</span><kbd className="text-[#C8FF00]">F or Swipe Down</kbd></div>
               <div className="flex justify-between"><span>Lyric Offset ±0.5s</span><kbd className="text-[#00F0FF]">[ / ]</kbd></div>
             </div>
           </div>

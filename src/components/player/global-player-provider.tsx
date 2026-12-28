@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowUpRight, Pause, Play, X } from "lucide-react";
+import { ArrowUpRight, Minus, Pause, Play, X } from "lucide-react";
 import {
   YouTubeAudioEngine,
   YouTubeWatchFallback,
@@ -105,8 +105,8 @@ function readPlayerSnapshot(): PersistedPlayerSnapshot | null {
       karaokeOpen: Boolean(parsed.karaokeOpen),
       karaokeViewMode:
         parsed.karaokeViewMode === "lyrics" ||
-        parsed.karaokeViewMode === "video-lyrics" ||
-        parsed.karaokeViewMode === "video"
+          parsed.karaokeViewMode === "video-lyrics" ||
+          parsed.karaokeViewMode === "video"
           ? parsed.karaokeViewMode
           : "video-lyrics",
       activeYtVideoId:
@@ -163,11 +163,17 @@ function writeSavedPos(pos: FloatingPos): void {
   }
 }
 
-function clampToViewport(pos: FloatingPos, width: number, height: number): FloatingPos {
+function clampToViewport(
+  pos: FloatingPos,
+  width: number,
+  height: number,
+  bottomPad?: number
+): FloatingPos {
   if (typeof window === "undefined") return pos;
   const pad = window.innerWidth < 640 ? 8 : 12;
+  const bottomMargin = bottomPad ?? pad;
   const maxX = Math.max(pad, window.innerWidth - width - pad);
-  const maxY = Math.max(pad, window.innerHeight - height - pad);
+  const maxY = Math.max(pad, window.innerHeight - height - bottomMargin);
   return {
     x: Math.round(Math.max(pad, Math.min(maxX, pos.x))),
     y: Math.round(Math.max(pad, Math.min(maxY, pos.y))),
@@ -279,6 +285,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const [isCurrentSongLiked, setIsCurrentSongLiked] = React.useState(false);
   const [isLayoutTransitioning, setIsLayoutTransitioning] = React.useState(false);
   const [isDraggingFloating, setIsDraggingFloating] = React.useState(false);
+  const [isFloatingMinimized, setIsFloatingMinimized] = React.useState(false);
 
   const autoplayEnabledRef = React.useRef(true);
   const isLoadingNextRef = React.useRef(false);
@@ -306,6 +313,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const karaokePlayerSlotRef = React.useRef<HTMLDivElement | null>(null);
   const floatingPlayerSlotRef = React.useRef<HTMLDivElement | null>(null);
   const floatingWidgetRef = React.useRef<HTMLDivElement | null>(null);
+  const floatingControlsRef = React.useRef<HTMLDivElement | null>(null);
   const persistentPlayerFrameRef = React.useRef<HTMLDivElement | null>(null);
 
   const [floatingPos, setFloatingPos] = React.useState<FloatingPos | null>(null);
@@ -319,6 +327,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     originX: number;
     originY: number;
     moved: boolean;
+    clickAction?: "toggle" | "minimize";
   } | null>(null);
 
   const showToast = React.useCallback((msg: string) => {
@@ -430,7 +439,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       setCurrentTime(0);
       setDuration(
         loadedSession.youtubeDurationSec ??
-          (loadedSession.song.durationMs ? Math.round(loadedSession.song.durationMs / 1000) : 0)
+        (loadedSession.song.durationMs ? Math.round(loadedSession.song.durationMs / 1000) : 0)
       );
       setActiveYtVideoId(nextYtId);
       setIsPlaying(Boolean(nextYtId || loadedSession.song.previewUrl));
@@ -741,11 +750,15 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   }, [session?.song.artworkUrl]);
 
   // When leaving Studio route, close fullscreen Karaoke so the draggable floating player takes over smoothly
+  // When returning to Studio, restore any minimized floating disc immediately
   React.useEffect(() => {
     if (!isOnStudio && karaokeOpen) {
       setKaraokeOpen(false);
     }
-  }, [isOnStudio, karaokeOpen]);
+    if (isOnStudio && isFloatingMinimized) {
+      setIsFloatingMinimized(false);
+    }
+  }, [isOnStudio, karaokeOpen, isFloatingMinimized]);
 
   const hasYouTubeVideo = Boolean(session?.youtubeVideoId && !ytFailed);
   const hasLyricsLoaded = Boolean(session?.foundLyrics && session.bars.length > 0);
@@ -756,6 +769,9 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     : "video";
   const isPureLyricsMode = false;
   const useFullYouTube = Boolean(hasYouTubeVideo);
+  const mountYouTubePlayer = Boolean(
+    useFullYouTube && session?.youtubeVideoId && (isOnStudio || !isFloatingMinimized)
+  );
 
   const activeVideoMetadata = React.useMemo<YouTubeVideoMetadata | null>(() => {
     if (!session) return null;
@@ -783,53 +799,67 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   // Synchronize the single persistent YouTube player frame over the active slot (Studio, Karaoke, or Floating Disc)
   const syncPlayerFrameNow = React.useCallback(() => {
     const frame = persistentPlayerFrameRef.current;
+    const ctrlOverlay = floatingControlsRef.current;
+    const widget = floatingWidgetRef.current;
+
+    if (!isOnStudio && ctrlOverlay && widget) {
+      const wr = widget.getBoundingClientRect();
+      if (wr.width > 0 && wr.height > 0) {
+        ctrlOverlay.style.left = `${Math.round(wr.left)}px`;
+        ctrlOverlay.style.top = `${Math.round(wr.top)}px`;
+        ctrlOverlay.style.width = `${Math.round(wr.width)}px`;
+        ctrlOverlay.style.height = `${Math.round(wr.height)}px`;
+      }
+    }
+
     if (!frame) return;
 
     const target = !isOnStudio
       ? floatingPlayerSlotRef.current
       : karaokeOpen
-      ? karaokePlayerSlotRef.current
-      : studioPlayerSlotRef.current;
+        ? karaokePlayerSlotRef.current
+        : studioPlayerSlotRef.current;
 
     if (!target) return;
     const rect = target.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
-    const computedRadius = window.getComputedStyle(target).borderRadius || "16px";
+    const computedRadius = !isOnStudio
+      ? "9999px"
+      : window.getComputedStyle(target).borderRadius || "16px";
     frame.style.left = `${Math.round(rect.left)}px`;
     frame.style.top = `${Math.round(rect.top)}px`;
-    frame.style.width = `${Math.max(200, Math.round(rect.width))}px`;
-    frame.style.height = `${Math.max(200, Math.round(rect.height))}px`;
+    frame.style.width = `${Math.max(100, Math.round(rect.width))}px`;
+    frame.style.height = `${Math.max(100, Math.round(rect.height))}px`;
     frame.style.borderRadius = computedRadius;
+    frame.style.borderWidth = !isOnStudio ? "0px" : "1px";
     frame.style.zIndex = !isOnStudio ? "46" : karaokeOpen ? "51" : "35";
   }, [isOnStudio, karaokeOpen]);
 
   // Smoothly animate slot changes when toggling Karaoke, viewing modes, or switching routes
   React.useEffect(() => {
-    if (!useFullYouTube || isDraggingFloating) return;
+    if (!mountYouTubePlayer || isDraggingFloating) return;
     setIsLayoutTransitioning(true);
     const timer = setTimeout(() => setIsLayoutTransitioning(false), 340);
     return () => clearTimeout(timer);
-  }, [isOnStudio, karaokeOpen, effectiveKaraokeViewMode, useFullYouTube, isDraggingFloating]);
+  }, [isOnStudio, karaokeOpen, effectiveKaraokeViewMode, mountYouTubePlayer, isDraggingFloating]);
 
-  // Initialize & re-clamp floating widget position on mount / resize / mode switch
+  // Initialize & re-clamp floating widget position on mount / resize / mode switch (always above bottom dock)
   React.useEffect(() => {
     if (!showFloatingWidget) return;
     const measureAndClamp = () => {
-      const el = floatingWidgetRef.current;
-      const rect = el?.getBoundingClientRect();
-      const hasVideoSlot = useFullYouTube || Boolean(ytError);
+      const hasVideoSlot = (useFullYouTube || Boolean(ytError)) && !isFloatingMinimized;
       const isMobile = window.innerWidth < 640;
-      const w = rect?.width || (hasVideoSlot ? (isMobile ? 210 : 302) : 64);
-      const h = rect?.height || (hasVideoSlot ? (isMobile ? 244 : 216) : 64);
+      const bottomDockMargin = isMobile ? 84 : 90;
+      const size = hasVideoSlot ? 208 : 56;
       setFloatingPos((prev) => {
         const base =
           prev ??
           readSavedPos() ?? {
-            x: window.innerWidth - w - (isMobile ? 8 : 20),
-            y: window.innerHeight - h - (isMobile ? 76 : 88),
+            x: window.innerWidth - size - (isMobile ? 10 : 20),
+            y: window.innerHeight - size - bottomDockMargin,
           };
-        return clampToViewport(base, w, h);
+        return clampToViewport(base, size, size, bottomDockMargin);
       });
     };
     const raf = requestAnimationFrame(measureAndClamp);
@@ -838,10 +868,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", measureAndClamp);
     };
-  }, [showFloatingWidget, useFullYouTube, ytError]);
+  }, [showFloatingWidget, useFullYouTube, ytError, isFloatingMinimized]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!useFullYouTube) return;
+    if (!mountYouTubePlayer) return;
     let rafId = 0;
     const scheduleUpdate = () => {
       if (rafId) cancelAnimationFrame(rafId);
@@ -868,7 +898,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       window.removeEventListener("scroll", scheduleUpdate, { capture: true });
       window.removeEventListener("resize", scheduleUpdate);
     };
-  }, [useFullYouTube, isOnStudio, karaokeOpen, effectiveKaraokeViewMode, session?.song.id, floatingPos, syncPlayerFrameNow]);
+  }, [mountYouTubePlayer, isFloatingMinimized, isOnStudio, karaokeOpen, effectiveKaraokeViewMode, session?.song.id, floatingPos, syncPlayerFrameNow]);
 
   const togglePlayPause = React.useCallback(() => {
     if (useFullYouTube && ytControllerRef.current) {
@@ -988,11 +1018,47 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     setDuration(0);
     setAutoplayBlocked(false);
     setKaraokeOpen(false);
+    setIsFloatingMinimized(false);
     setSession(null);
   }, []);
 
-  // Drag handlers for the floating spinning vinyl disc widget (drag > 5px, else click = play/pause!)
-  const handleDiscPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+  // Collapse floating disc to a tiny 56x56 paused vinyl disc (100% YouTube compliant — pauses & unmounts iframe)
+  const toggleMinimizeFloating = React.useCallback(() => {
+    if (!session) return;
+    if (!isFloatingMinimized) {
+      const vid = activeYtVideoId || session.youtubeVideoId;
+      const liveTime = ytControllerRef.current?.getCurrentTime();
+      const t =
+        typeof liveTime === "number" && Number.isFinite(liveTime) && liveTime >= 0
+          ? liveTime
+          : currentTime;
+      if (vid) {
+        savedYtResumeRef.current = {
+          videoId: vid,
+          timeSec: t,
+          wasPlaying: isPlaying,
+        };
+      }
+      try {
+        ytControllerRef.current?.pause();
+      } catch {
+        // Ignore
+      }
+      ytControllerRef.current = null;
+      setIsPlaying(false);
+      setIsBuffering(false);
+      setIsFloatingMinimized(true);
+      showToast("Minimized · Tap disc");
+    } else {
+      setIsFloatingMinimized(false);
+    }
+  }, [session, isFloatingMinimized, activeYtVideoId, currentTime, isPlaying, showToast]);
+
+  // Drag handlers for the floating spinning vinyl disc widget (drag > 5px moves disc, else tap performs clickAction)
+  const handleDiscPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    clickAction: "toggle" | "minimize" = "toggle"
+  ) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const widget = floatingWidgetRef.current;
     if (!widget) return;
@@ -1004,6 +1070,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       originX: rect.left,
       originY: rect.top,
       moved: false,
+      clickAction,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -1022,10 +1089,12 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     const widget = floatingWidgetRef.current;
     if (!widget) return;
     const rect = widget.getBoundingClientRect();
+    const bottomDockMargin = window.innerWidth < 640 ? 84 : 90;
     const clamped = clampToViewport(
       { x: drag.originX + dx, y: drag.originY + dy },
       rect.width,
-      rect.height
+      rect.height,
+      bottomDockMargin
     );
     widget.style.left = `${clamped.x}px`;
     widget.style.top = `${clamped.y}px`;
@@ -1043,8 +1112,13 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     }
 
     if (!drag.moved) {
-      // Quick click on the spinning disc stops/resumes playback!
-      togglePlayPause();
+      if (drag.clickAction === "minimize") {
+        toggleMinimizeFloating();
+      } else if (isFloatingMinimized && hasYouTubeVideo) {
+        toggleMinimizeFloating();
+      } else {
+        togglePlayPause();
+      }
       return;
     }
 
@@ -1052,7 +1126,13 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     const widget = floatingWidgetRef.current;
     if (!widget) return;
     const rect = widget.getBoundingClientRect();
-    const finalPos = clampToViewport({ x: rect.left, y: rect.top }, rect.width, rect.height);
+    const bottomDockMargin = window.innerWidth < 640 ? 84 : 90;
+    const finalPos = clampToViewport(
+      { x: rect.left, y: rect.top },
+      rect.width,
+      rect.height,
+      bottomDockMargin
+    );
     setFloatingPos(finalPos);
     writeSavedPos(finalPos);
     requestAnimationFrame(syncPlayerFrameNow);
@@ -1153,7 +1233,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     ]
   );
 
-  const showFloatingVideoSlot = useFullYouTube || Boolean(ytError);
+  const showFloatingVideoSlot = (useFullYouTube || Boolean(ytError)) && !isFloatingMinimized;
 
   return (
     <GlobalPlayerContext.Provider value={value}>
@@ -1178,187 +1258,254 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         />
       )}
 
-      {/* Draggable Floating Spinning Vinyl Disc Widget (ultra-compact on mobile, side-by-side on desktop) */}
+      {/* Draggable Floating Spinning Vinyl Disc Widget — compact 208px active video disc or 56px minimized disc */}
       {showFloatingWidget && session && (
         <div
           ref={floatingWidgetRef}
           className={cn(
-            "fixed z-[45] flex items-center select-none",
+            "fixed select-none z-[45]",
             showFloatingVideoSlot
-              ? "flex-col sm:flex-row gap-1 sm:gap-2.5 p-1 sm:p-2 rounded-2xl sm:rounded-3xl liquid-glass border shadow-[0_18px_52px_rgba(0,0,0,0.68)]"
-              : "flex-col gap-1"
+              ? "h-[100px] w-[100px] rounded-full"
+              : "h-[56px] w-[56px] rounded-full"
           )}
           style={{
             left: floatingPos ? `${floatingPos.x}px` : undefined,
             top: floatingPos ? `${floatingPos.y}px` : undefined,
-            right: floatingPos ? undefined : "10px",
-            bottom: floatingPos ? undefined : "76px",
-            borderColor: showFloatingVideoSlot ? `${palette.primary}45` : undefined,
+            right: floatingPos ? undefined : "12px",
+            bottom: floatingPos ? undefined : "84px",
             touchAction: "none",
           }}
-          aria-label="Floating now playing disc"
+          aria-label={`Floating now playing disc — ${session.song.title}`}
         >
-          {/* Draggable Control Handle: razor-thin horizontal strip on mobile, vertical disc column on desktop */}
-          <div
-            className={cn(
-              "flex items-center shrink-0",
-              showFloatingVideoSlot
-                ? "flex-row w-[200px] sm:w-auto sm:flex-col gap-1.5 px-0.5 py-0.5 sm:py-0"
-                : "flex-col gap-1 px-0.5"
-            )}
-          >
-            <button
-              type="button"
-              onPointerDown={handleDiscPointerDown}
-              onPointerMove={handleDiscPointerMove}
-              onPointerUp={handleDiscPointerUp}
-              onPointerCancel={handleDiscPointerUp}
-              title="Drag anywhere · Click to play / pause"
-              aria-label={
-                isPlaying
-                  ? `Pause ${session.song.title} (drag to move)`
-                  : `Play ${session.song.title} (drag to move)`
-              }
-              className={cn(
-                "group relative rounded-full cursor-grab active:cursor-grabbing focus:outline-none touch-none shrink-0",
-                showFloatingVideoSlot
-                  ? "h-7 w-7 sm:h-[60px] sm:w-[60px]"
-                  : "h-12 w-12 sm:h-[64px] sm:w-[64px]"
-              )}
-              style={{
-                boxShadow: `0 0 0 1.5px ${palette.primary}90, 0 0 18px ${palette.primary}38`,
-              }}
-            >
-              {/* Spinning Vinyl Disc */}
+          {showFloatingVideoSlot ? (
+            <>
+              {/* Outer spinning vinyl groove collar (drag anywhere around the rim, click to play/pause) */}
               <div
-                className="relative h-full w-full rounded-full overflow-hidden vinyl-spin bg-[#0B0718]"
+                role="button"
+                tabIndex={0}
+                onPointerDown={handleDiscPointerDown}
+                onPointerMove={handleDiscPointerMove}
+                onPointerUp={handleDiscPointerUp}
+                onPointerCancel={handleDiscPointerUp}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    togglePlayPause();
+                  }
+                }}
+                title={`${session.song.title} — ${session.song.artist} (Drag rim to move · Click to ${isPlaying ? "pause" : "play"})`}
+                aria-label={`${isPlaying ? "Pause" : "Play"} ${session.song.title} (drag vinyl rim to move)`}
+                className="absolute inset-0 rounded-full cursor-grab active:cursor-grabbing focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C8FF00] touch-none"
                 style={{
-                  animationPlayState: isPlaying ? "running" : "paused",
+                  boxShadow: `0 10px 30px rgba(0,0,0,0.68), 0 0 0 1.5px ${palette.primary}90, 0 0 20px ${palette.primary}40`,
                 }}
               >
-                {session.song.artworkUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={session.song.artworkUrl}
-                    alt={session.song.title}
-                    draggable={false}
-                    className="h-full w-full object-cover pointer-events-none"
-                  />
-                ) : (
-                  <div
-                    className="h-full w-full pointer-events-none"
-                    style={{
-                      background: `conic-gradient(from 0deg, ${palette.primary}, ${palette.secondary}, ${palette.accent}, ${palette.primary})`,
-                    }}
-                  />
-                )}
-                {/* Subtle vinyl grooves & center spindle */}
-                <div className="absolute inset-0 rounded-full ring-1 ring-inset ring-white/25 bg-[radial-gradient(circle_at_center,rgba(6,4,13,0.9)_0_15%,transparent_16%_38%,rgba(255,255,255,0.1)_39%_40%,transparent_41%_65%,rgba(255,255,255,0.08)_66%_67%,transparent_68%)] pointer-events-none" />
+                {/* Rotating 360-degree vinyl grooves + glowing neon arcs */}
                 <div
-                  className={cn(
-                    "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#06040D] pointer-events-none",
-                    showFloatingVideoSlot ? "h-2 w-2 sm:h-3 sm:w-3 sm:border-2" : "h-2.5 w-2.5 border-2"
-                  )}
-                  style={{ backgroundColor: palette.primary }}
-                />
+                  className="relative h-full w-full rounded-full overflow-hidden vinyl-spin"
+                  style={{
+                    background: `conic-gradient(from 0deg, ${palette.primary} 0deg 65deg, rgba(255,255,255,0.45) 65deg 92deg, ${palette.secondary} 92deg 165deg, ${palette.accent} 165deg 225deg, ${palette.primary} 225deg 285deg, rgba(255,255,255,0.4) 285deg 315deg, ${palette.secondary} 315deg 360deg)`,
+                    animationPlayState: isPlaying ? "running" : "paused",
+                  }}
+                >
+                  <div className="absolute inset-0 rounded-full bg-[repeating-radial-gradient(circle_at_center,rgba(6,4,13,0.58)_0px,rgba(6,4,13,0.58)_1px,transparent_1px,transparent_3px)] pointer-events-none" />
+                  <div className="absolute inset-0 rounded-full ring-1 ring-inset ring-white/45 pointer-events-none" />
+                </div>
               </div>
 
-              {/* Hover Play / Pause badge */}
-              <div className="pointer-events-none absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                {isPlaying ? (
-                  <Pause className="h-3.5 w-3.5 sm:h-5 sm:w-5 fill-current" />
-                ) : (
-                  <Play className="h-3.5 w-3.5 sm:h-5 sm:w-5 fill-current ml-0.5" />
+              {/* Inner stationary circular aperture for the compliant >= 200x200px YouTube player */}
+              <div
+                ref={floatingPlayerSlotRef}
+                className="pointer-events-none absolute left-1/2 top-1/2 h-[100px] w-[100px] min-h-[100px] min-w-[100px] -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden bg-transparent"
+              >
+                {ytError && (
+                  <div className="pointer-events-auto h-full w-full rounded-full overflow-hidden">
+                    <YouTubeWatchFallback
+                      title={activeVideoMetadata?.title || session.song.title}
+                      channelName={activeVideoMetadata?.channelName || session.song.artist}
+                      thumbnailUrl={activeVideoMetadata?.thumbnailUrl || session.song.artworkUrl}
+                      watchUrl={ytError.watchUrl}
+                      message={ytError.message}
+                      accentColor={palette.primary}
+                      className="rounded-full"
+                    />
+                  </div>
                 )}
               </div>
-            </button>
-
-            <span
-              onPointerDown={handleDiscPointerDown}
-              onPointerMove={handleDiscPointerMove}
-              onPointerUp={handleDiscPointerUp}
-              onPointerCancel={handleDiscPointerUp}
-              className={cn(
-                "truncate font-mono font-bold text-white/95 touch-none cursor-grab active:cursor-grabbing",
-                showFloatingVideoSlot
-                  ? "flex-1 min-w-0 text-[10px] sm:flex-none sm:max-w-[78px] sm:text-[9.5px] sm:text-center"
-                  : "max-w-[68px] text-[9px] text-center"
-              )}
-            >
-              {session.song.title}
-            </span>
-
-            <div className="flex items-center gap-1 shrink-0">
+            </>
+          ) : (
+            <>
+              {/* Audio-only compact spinning vinyl disc (when no YouTube iframe is mounted) */}
               <button
                 type="button"
-                onClick={() => router.push("/")}
-                title="Open in Studio"
-                aria-label="Open current song in Studio"
-                className={cn(
-                  "rounded-full bg-white/10 hover:bg-white/20 border border-white/15 font-mono text-[9px] font-bold text-white inline-flex items-center justify-center gap-0.5 cursor-pointer",
-                  showFloatingVideoSlot ? "h-6 w-6 sm:w-auto sm:px-2" : "h-5 px-1.5"
-                )}
+                onPointerDown={handleDiscPointerDown}
+                onPointerMove={handleDiscPointerMove}
+                onPointerUp={handleDiscPointerUp}
+                onPointerCancel={handleDiscPointerUp}
+                title={
+                  isFloatingMinimized && hasYouTubeVideo
+                    ? `${session.song.title} — Tap to expand & resume video (drag to move)`
+                    : `${session.song.title} — Drag anywhere · Click to play / pause`
+                }
+                aria-label={
+                  isFloatingMinimized && hasYouTubeVideo
+                    ? `Expand and resume ${session.song.title} (drag to move)`
+                    : isPlaying
+                      ? `Pause ${session.song.title} (drag to move)`
+                      : `Play ${session.song.title} (drag to move)`
+                }
+                className="group relative h-full w-full rounded-full cursor-grab active:cursor-grabbing focus:outline-none touch-none"
+                style={{
+                  boxShadow: `0 0 0 2px ${palette.primary}90, 0 8px 28px rgba(0,0,0,0.65), 0 0 18px ${palette.primary}38`,
+                }}
               >
-                <span className={showFloatingVideoSlot ? "hidden sm:inline" : "inline"}>
-                  Studio
-                </span>
-                <ArrowUpRight className="h-3 w-3 sm:h-2.5 sm:w-2.5" />
+                <div
+                  className="relative h-full w-full rounded-full overflow-hidden vinyl-spin bg-[#0B0718]"
+                  style={{ animationPlayState: isPlaying ? "running" : "paused" }}
+                >
+                  {session.song.artworkUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={session.song.artworkUrl}
+                      alt={session.song.title}
+                      draggable={false}
+                      className="h-full w-full object-cover pointer-events-none"
+                    />
+                  ) : (
+                    <div
+                      className="h-full w-full pointer-events-none"
+                      style={{
+                        background: `conic-gradient(from 0deg, ${palette.primary}, ${palette.secondary}, ${palette.accent}, ${palette.primary})`,
+                      }}
+                    />
+                  )}
+                  <div className="absolute inset-0 rounded-full ring-1 ring-inset ring-white/25 bg-[radial-gradient(circle_at_center,rgba(6,4,13,0.9)_0_15%,transparent_16%_38%,rgba(255,255,255,0.1)_39%_40%,transparent_41%_65%,rgba(255,255,255,0.08)_66%_67%,transparent_68%)] pointer-events-none" />
+                  <div
+                    className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-[#06040D] pointer-events-none"
+                    style={{ backgroundColor: palette.primary }}
+                  />
+                </div>
+                <div className="pointer-events-none absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                  {isPlaying ? (
+                    <Pause className="h-4 w-4 fill-current" />
+                  ) : (
+                    <Play className="h-4 w-4 fill-current ml-0.5" />
+                  )}
+                </div>
               </button>
               <button
                 type="button"
                 onClick={clearSession}
                 title="Stop and close player"
                 aria-label="Stop and close floating player"
-                className={cn(
-                  "rounded-full bg-white/10 hover:bg-[#FF2E93]/70 border border-white/15 text-white inline-flex items-center justify-center cursor-pointer transition-colors",
-                  showFloatingVideoSlot ? "h-6 w-6" : "h-5 w-5"
-                )}
+                className="absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full bg-[#090612]/90 hover:bg-[#FF2E93]/85 border border-white/25 text-white inline-flex items-center justify-center cursor-pointer"
               >
-                <X className="h-3 w-3" />
+                <X className="h-2.5 w-2.5" />
               </button>
-            </div>
-          </div>
-
-          {/* Compliant Visible YouTube Mini-Player Slot (exact min 200x200px on mobile, unobstructed) */}
-          {showFloatingVideoSlot && (
-            <div
-              ref={floatingPlayerSlotRef}
-              className="relative w-[200px] h-[200px] sm:w-[216px] sm:h-[200px] min-h-[200px] min-w-[200px] rounded-xl sm:rounded-2xl overflow-hidden border bg-black shrink-0"
-              style={{ borderColor: `${palette.primary}38` }}
-            >
-              {ytError && (
-                <YouTubeWatchFallback
-                  title={activeVideoMetadata?.title || session.song.title}
-                  channelName={activeVideoMetadata?.channelName || session.song.artist}
-                  thumbnailUrl={activeVideoMetadata?.thumbnailUrl || session.song.artworkUrl}
-                  watchUrl={ytError.watchUrl}
-                  message={ytError.message}
-                  accentColor={palette.primary}
-                />
-              )}
-            </div>
+              <button
+                type="button"
+                onClick={() => router.push("/")}
+                title="Open in Studio"
+                aria-label="Open current song in Studio"
+                className="absolute -right-1.5 -bottom-1.5 h-5 w-5 rounded-full bg-[#090612]/90 hover:bg-white/20 border border-white/25 text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <ArrowUpRight className="h-2.5 w-2.5" />
+              </button>
+            </>
           )}
         </div>
       )}
 
+      {/* Top-layer sibling overlay for floating disc rim controls (guaranteed z-[48] above YouTube iframe!) */}
+      {showFloatingWidget && showFloatingVideoSlot && session && (
+        <div
+          ref={floatingControlsRef}
+          className="fixed z-[48] pointer-events-none h-[100px] w-[100px]"
+          style={{
+            left: floatingPos ? `${floatingPos.x}px` : undefined,
+            top: floatingPos ? `${floatingPos.y}px` : undefined,
+            right: floatingPos ? undefined : "12px",
+            bottom: floatingPos ? undefined : "84px",
+          }}
+        >
+          <button
+            type="button"
+            onClick={togglePlayPause}
+            title={isPlaying ? "Pause" : "Play"}
+            aria-label={isPlaying ? `Pause ${session.song.title}` : `Play ${session.song.title}`}
+            className="pointer-events-auto absolute left-[11px] top-[11px] h-[35px] w-[35px] rounded-full bg-[#120D22]/95 hover:bg-[#1E1638] border text-white backdrop-blur-md inline-flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.85)] cursor-pointer transition-transform active:scale-95"
+            style={{ borderColor: `${palette.primary}cc` }}
+          >
+            {isPlaying ? (
+              <Pause className="h-3 w-3 fill-current" style={{ color: palette.primary }} />
+            ) : (
+              <Play className="h-3 w-3 fill-current ml-0.5" style={{ color: palette.primary }} />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={clearSession}
+            title="Stop and close player"
+            aria-label="Stop and close floating player"
+            className="pointer-events-auto absolute right-[11px] top-[11px] h-[26px] w-[26px] rounded-full bg-[#120D22]/95 hover:bg-[#FF2E93]/90 border border-white/40 text-white backdrop-blur-md inline-flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.85)] cursor-pointer transition-colors"
+          >
+            <X className="h-3 w-3" />
+          </button>
+
+          {hasYouTubeVideo && (
+            <button
+              type="button"
+              onPointerDown={(e) => handleDiscPointerDown(e, "minimize")}
+              onPointerMove={handleDiscPointerMove}
+              onPointerUp={handleDiscPointerUp}
+              onPointerCancel={handleDiscPointerUp}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  toggleMinimizeFloating();
+                }
+              }}
+              title="Drag to move floating player · Tap to minimize"
+              aria-label="Drag to move floating player or tap to minimize"
+              className="pointer-events-auto absolute left-[11px] bottom-[11px] h-[26px] w-[26px] rounded-full bg-[#120D22]/95 hover:bg-[#241B42] border border-white/40 text-white backdrop-blur-md inline-flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.85)] cursor-grab active:cursor-grabbing touch-none transition-transform active:scale-95"
+            >
+              <Minus className="h-3 w-3 pointer-events-none" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            title={`Open "${session.song.title}" in Studio`}
+            aria-label="Open current song in Studio"
+            className="pointer-events-auto absolute right-[11px] bottom-[11px] h-[26px] w-[26px] rounded-full bg-[#120D22]/95 hover:bg-[#241B42] border border-white/40 text-white backdrop-blur-md inline-flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.85)] cursor-pointer transition-transform active:scale-95"
+          >
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       {/* SINGLE PERSISTENT YOUTUBE IFRAME PLAYER (Never unmounts across pages, never reparents, zero duplicate audio!) */}
-      {useFullYouTube && session?.youtubeVideoId && (
+      {mountYouTubePlayer && session?.youtubeVideoId && (
         <div
           ref={persistentPlayerFrameRef}
           className={cn(
-            "fixed overflow-hidden bg-black border shadow-xl min-h-[200px] min-w-[200px]",
+            "fixed overflow-hidden bg-black min-h-[100px] min-w-[100px]",
+            isOnStudio && "border shadow-xl",
             isLayoutTransitioning && !isDraggingFloating
               ? "transition-[top,left,width,height,border-radius] duration-300 ease-out motion-reduce:transition-none"
               : "transition-none"
           )}
           style={{
-            borderColor: `${palette.primary}40`,
+            borderColor: !isOnStudio ? "transparent" : `${palette.primary}40`,
+            borderWidth: !isOnStudio ? 0 : 1,
             zIndex: !isOnStudio ? 46 : karaokeOpen ? 51 : 35,
             left: 0,
             top: 0,
-            width: 356,
-            height: 200,
-            borderRadius: "16px",
+            width: !isOnStudio ? 100 : 156,
+            height: 100,
+            borderRadius: !isOnStudio ? "9999px" : "16px",
           }}
         >
           <YouTubeAudioEngine
