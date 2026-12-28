@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
@@ -73,32 +73,50 @@ export function AgreementGate({ children }: { children: ReactNode }) {
   }
   if (LEGAL_LINKS.some(item => item.href === pathname)) return children;
   return (
-    <main className="grid min-h-dvh place-items-center bg-[radial-gradient(ellipse_at_20%_5%,#281743,transparent_60%),radial-gradient(ellipse_at_90%_90%,#172615,transparent_50%)] px-4 py-10">
-      <section aria-labelledby="agreement-title" className="w-full max-w-xl rounded-[2rem] border border-white/15 bg-[#0d0a17]/95 p-6 shadow-2xl sm:p-10">
-        <MusirocLogo />
-        <h1 id="agreement-title" className="mb-3 mt-8 text-3xl font-black tracking-tight sm:text-4xl">Before you press play<span className="text-[#C8FF00]">.</span></h1>
-        <p className="text-sm leading-6 text-white/75">Musiroc saves your library and playback history in this browser. It uses external music services and AI. Opening a song can send lyrics and nearby lines for analysis, including text you paste.</p>
-        <div className="my-6 divide-y divide-white/10 border-y border-white/10">
+    <main className="relative grid min-h-dvh place-items-center overflow-hidden bg-[#06040D] px-6 py-12">
+      {/* Full-bleed blurred landing page hero (local snapshots only — zero external requests before Agree) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 scale-[1.03] bg-[url('/bg/landing-hero-preview-mobile.jpg')] sm:bg-[url('/bg/landing-hero-preview-desktop.jpg')] bg-cover bg-center blur-[7px] brightness-[0.82] saturate-125"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_50%_48%,rgba(6,4,13,0.68),rgba(6,4,13,0.34)_75%)]"
+      />
+
+      {/* Frameless content floating directly over the blurred background — no box or border */}
+      <section aria-labelledby="agreement-title" className="relative z-10 w-full max-w-md text-white">
+        <div className="scale-90 origin-left">
+          <MusirocLogo />
+        </div>
+        <h1
+          id="agreement-title"
+          className="mb-2.5 mt-5 text-2xl font-black tracking-tight sm:text-3xl [text-shadow:0_4px_24px_rgba(0,0,0,0.6)]"
+        >
+          Before you press play<span className="text-[#C8FF00]">.</span>
+        </h1>
+        <p className="text-xs sm:text-[13px] leading-5 text-white/80">Musiroc saves your library and playback history in this browser. It uses external music services and AI. Opening a song can send lyrics and nearby lines for analysis, including text you paste.</p>
+        <div className="my-5 divide-y divide-white/15 border-y border-white/15">
           {LEGAL_LINKS.map(({href, label}) => {
             const Icon = href === "/terms" ? FileText : ShieldCheck;
-            return <Link key={href} href={href} className="flex items-center gap-3 py-4 font-bold hover:text-[#C8FF00]">
-              <Icon aria-hidden className="size-5 text-[#C8FF00]" />{label}<ChevronRight aria-hidden className="ml-auto size-4" />
+            return <Link key={href} href={href} className="flex items-center gap-2.5 py-3 text-xs sm:text-sm font-bold text-white/95 hover:text-[#C8FF00] transition-colors">
+              <Icon aria-hidden className="size-4 text-[#C8FF00]" />{label}<ChevronRight aria-hidden className="ml-auto size-3.5" />
             </Link>;
           })}
         </div>
-        <p className="text-sm leading-6 text-white/70">By choosing “Agree and continue”, you agree to Musiroc’s Terms &amp; Conditions, Privacy Policy and the <a href={YOUTUBE_TERMS} className="underline" target="_blank" rel="noreferrer">YouTube Terms of Service</a>. YouTube may use cookies and show ads. See the <a href={GOOGLE_PRIVACY} className="underline" target="_blank" rel="noreferrer">Google Privacy Policy</a>.</p>
+        <p className="text-[11px] sm:text-xs leading-5 text-white/75">By choosing “Agree and continue”, you agree to Musiroc’s Terms &amp; Conditions, Privacy Policy and the <a href={YOUTUBE_TERMS} className="underline hover:text-white" target="_blank" rel="noreferrer">YouTube Terms of Service</a>. YouTube may use cookies and show ads. See the <a href={GOOGLE_PRIVACY} className="underline hover:text-white" target="_blank" rel="noreferrer">Google Privacy Policy</a>.</p>
         {declined ? (
-          <div className="mt-6 space-y-4" role="status">
-            <p>Playback and search are off. You can still read both pages or close this tab.</p>
-            <button type="button" onClick={() => setDeclined(false)} className="text-[#C8FF00] underline">Review my choice</button>
+          <div className="mt-5 space-y-3 text-xs sm:text-sm" role="status">
+            <p className="text-white/90">Playback and search are off. You can still read both pages or close this tab.</p>
+            <button type="button" onClick={() => setDeclined(false)} className="text-[#C8FF00] underline cursor-pointer">Review my choice</button>
           </div>
         ) : (
-          <div className="mt-6 flex flex-wrap gap-3">
-            <button type="button" onClick={() => setAgreement(true)} className="inline-flex flex-auto items-center justify-center gap-2 rounded-full bg-[#C8FF00] px-5 py-3 font-bold text-black hover:bg-lime-200">Agree and continue <ArrowRight className="size-4" /></button>
-            <button type="button" onClick={() => setDeclined(true)} className="flex-auto rounded-full border border-white/25 px-5 py-3 font-bold hover:bg-white/10">Decline</button>
+          <div className="mt-5 flex flex-wrap gap-2.5">
+            <button type="button" onClick={() => setAgreement(true)} className="inline-flex flex-auto items-center justify-center gap-1.5 rounded-full bg-[#C8FF00] px-5 py-2.5 text-xs sm:text-sm font-bold text-black hover:bg-lime-200 transition-colors cursor-pointer">Agree and continue <ArrowRight className="size-3.5" /></button>
+            <button type="button" onClick={() => setDeclined(true)} className="flex-auto rounded-full bg-white/10 px-5 py-2.5 text-xs sm:text-sm font-bold text-white backdrop-blur-md hover:bg-white/20 transition-colors cursor-pointer">Decline</button>
           </div>
         )}
-        <p className="mt-4 text-xs leading-5 text-white/55">Your choice to agree is saved in this browser. Reset it anytime in the Privacy Policy.</p>
+        <p className="mt-4 text-[10.5px] leading-4 text-white/60">Your choice to agree is saved in this browser. Reset it anytime in the Privacy Policy.</p>
         <noscript>Enable JavaScript to use the studio. You can read the policies without it.</noscript>
       </section>
     </main>
